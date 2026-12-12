@@ -1,0 +1,281 @@
+{
+  "formatVersion": 1,
+  "id": "arcanix",
+  "name": "Arcanix",
+  "settingsVersion": 1,
+  "fields": [
+    {
+      "key": "accent",
+      "label": "Акцент",
+      "type": "color",
+      "default": "#8FCDFF",
+      "portable": true,
+      "presets": [
+        {
+          "value": "#8FCDFF",
+          "label": "Небесный"
+        },
+        {
+          "value": "#A7EDDD",
+          "label": "Мята"
+        },
+        {
+          "value": "#BDB1FF",
+          "label": "Ирис"
+        },
+        {
+          "value": "#FFB893",
+          "label": "Персик"
+        },
+        {
+          "value": "#C6F36B",
+          "label": "Лайм"
+        }
+      ]
+    },
+    {
+      "key": "material",
+      "label": "Материал",
+      "type": "enum",
+      "default": "acrylic",
+      "portable": true,
+      "options": [
+        {
+          "value": "acrylic",
+          "label": "Акрил",
+          "tokens": {}
+        },
+        {
+          "value": "mica",
+          "label": "Слюда",
+          "tokens": {}
+        },
+        {
+          "value": "solid",
+          "label": "Сплошной",
+          "tokens": {}
+        }
+      ]
+    },
+    {
+      "key": "visibility.acrylic",
+      "label": "Видимость",
+      "type": "integer",
+      "default": 37,
+      "portable": true,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "key": "visibility.mica",
+      "label": "Видимость",
+      "type": "integer",
+      "default": 27,
+      "portable": true,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "key": "darkening",
+      "label": "Затемнение",
+      "type": "integer",
+      "default": 0,
+      "portable": true,
+      "min": 0,
+      "max": 95
+    },
+    {
+      "key": "roundness",
+      "label": "Скругление",
+      "type": "enum",
+      "default": "soft",
+      "portable": true,
+      "options": [
+        {
+          "value": "sharp",
+          "label": "Чёткое",
+          "tokens": {
+            "radius.window": 12,
+            "radius.control": 6,
+            "radius.button": 6
+          }
+        },
+        {
+          "value": "medium",
+          "label": "Среднее",
+          "tokens": {
+            "radius.window": 16,
+            "radius.control": 9,
+            "radius.button": 9
+          }
+        },
+        {
+          "value": "soft",
+          "label": "Мягкое",
+          "tokens": {
+            "radius.window": 22,
+            "radius.control": 14,
+            "radius.button": 20
+          }
+        },
+        {
+          "value": "round",
+          "label": "Круглое",
+          "tokens": {
+            "radius.window": 28,
+            "radius.control": 18,
+            "radius.button": 999
+          }
+        },
+        {
+          "value": "contrast",
+          "label": "Контраст",
+          "tokens": {
+            "radius.window": 26,
+            "radius.control": 8,
+            "radius.button": 999
+          }
+        }
+      ]
+    },
+    {
+      "key": "motion.speed",
+      "label": "Скорость",
+      "type": "number",
+      "default": 1,
+      "portable": true,
+      "min": 0.5,
+      "max": 3,
+      "step": 0.1
+    }
+  ],
+  "tokens": {
+    "window.veil": "#1B1C26",
+    "window.solid": "#1E1F28",
+    "window.highlight": "#FFFFFF1C",
+    "window.shadow": "#00000070",
+    "surface.card": "#FFFFFF0B",
+    "surface.control": "#FFFFFF12",
+    "surface.control-hover": "#FFFFFF21",
+    "surface.row-hover": "#FFFFFF0D",
+    "line": "#FFFFFF21",
+    "text.primary": "#EEF1F7",
+    "text.secondary": "#AEB5C5",
+    "text.dark": "#0D1118",
+    "level.ok": "#3CCF91",
+    "level.warn": "#F5B84A",
+    "level.critical": "#F2545B",
+    "level.neutral": "#FFFFFF59",
+    "menu.hub": "#12131AB8",
+    "menu.sector": "#FFFFFF13",
+    "menu.hover": "#FFFFFF21",
+    "controls.segment_track": "#FFFFFF0F",
+    "controls.track": "#FFFFFF1A",
+    "controls.handle": "#FFFFFF",
+    "controls.pressed": "#FFFFFF0A",
+    "controls.ghost": "#FFFFFF08",
+    "selection": {
+      "ref": "accent",
+      "alpha": 0.17
+    },
+    "selection.pressed": {
+      "ref": "accent",
+      "alpha": 0.26
+    },
+    "glow": {
+      "ref": "accent",
+      "alpha": 0.42
+    },
+    "glow.hover": {
+      "ref": "accent",
+      "alpha": 0.55
+    },
+    "menu.selected": {
+      "ref": "accent",
+      "alpha": 0.2
+    },
+    "menu.pressed": {
+      "ref": "accent",
+      "alpha": 0.3
+    },
+    "accent": {
+      "setting": "accent"
+    },
+    "material": {
+      "setting": "material"
+    },
+    "visibility.acrylic": {
+      "setting": "visibility.acrylic"
+    },
+    "visibility.mica": {
+      "setting": "visibility.mica"
+    },
+    "darkening": {
+      "setting": "darkening"
+    },
+    "motion.speed": {
+      "setting": "motion.speed"
+    },
+    "radius.window": 22,
+    "radius.control": 14,
+    "radius.button": 20,
+    "font.family": "Medeo Sans",
+    "icon.stroke": 1.6,
+    "menu.inner": 82,
+    "menu.radius": 176,
+    "menu.gap": 5,
+    "menu.pop": 5,
+    "menu.corner": 10,
+    "space.pad": 18,
+    "space.gap": 3,
+    "space.row": 10,
+    "space.card": 12,
+    "size.row": 42,
+    "size.bar": 6,
+    "size.track": 4,
+    "size.handle": 14,
+    "motion.scale": 0.86,
+    "motion.shift": 10,
+    "glow.blur": 17,
+    "glow.hover_blur": 22,
+    "interaction.disabled": 0.38,
+    "interaction.light": 0.12,
+    "interaction.dark": 0.18,
+    "interaction.focus": 2,
+    "font.display.size": 28,
+    "font.display.weight": 500,
+    "font.title.size": 17,
+    "font.title.weight": 500,
+    "font.strong.size": 14,
+    "font.strong.weight": 500,
+    "font.body.size": 14,
+    "font.body.weight": 300,
+    "font.caption.size": 12.5,
+    "font.caption.weight": 300,
+    "motion.fast.ms": 120,
+    "motion.fast.curve": "ease-out",
+    "motion.base.ms": 180,
+    "motion.base.curve": "emphasized",
+    "motion.enter.ms": 220,
+    "motion.enter.curve": "emphasized",
+    "motion.exit.ms": 140,
+    "motion.exit.curve": "ease-in",
+    "controls.toggle_width": 40,
+    "controls.toggle_height": 22,
+    "controls.knob": 16,
+    "controls.check": 18,
+    "controls.check_radius": 5,
+    "controls.off": "#FFFFFF26",
+    "controls.slider_track": "#FFFFFF24",
+    "controls.swatch": 36,
+    "controls.segment_height": 36,
+    "interaction.press_scale": 0.97,
+    "interaction.focus_gap": 2,
+    "size.button": 38,
+    "size.icon": 20,
+    "size.icon_compact": 16,
+    "size.icon_menu": 24,
+    "window.shadow_y": 18,
+    "window.shadow_blur": 44
+  }
+}

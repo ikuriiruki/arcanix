@@ -1,0 +1,8 @@
+{
+  "name": "Основное меню",
+  "sectors": 8,
+  "radius": 138,
+  "gap": 5,
+  "numbers": true,
+  "accent": "Mint"
+}
