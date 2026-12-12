@@ -1,0 +1,130 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  body{margin:0;font-family:var(--font-sans,system-ui);color:var(--foreground,#171717);background:var(--background,#fff)}
+  .bar{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:0 0 14px;font-size:13px;color:var(--muted-foreground,#666)}
+  .sw{width:22px;height:22px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
+  .sw.on{border-color:var(--foreground,#171717)}
+  .tg{font:inherit;font-size:13px;padding:5px 12px;border-radius:var(--radius,8px);border:1px solid var(--border,#ddd);background:var(--card,#fff);color:var(--card-foreground,#171717);cursor:pointer}
+  .tg:hover{background:var(--accent,#f3f3f3);color:var(--accent-foreground,#171717)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px}
+  .cap{margin:8px 2px 0;font-size:13px;line-height:1.45;color:var(--muted-foreground,#666)}
+  .cap b{color:var(--foreground,#171717)}
+
+  /* ---- mock scope: fixed palette ---- */
+  .mock{--ax:#8fcdff;position:relative;overflow:hidden;border-radius:var(--radius,10px);padding:22px 18px;
+    font-family:"Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;color:#eef1f7;isolation:isolate;
+    background:#1a1d2a}
+  .wall{position:absolute;inset:0;z-index:-1;
+    background:radial-gradient(circle at 18% 22%,#3b5bdb 0,transparent 42%),radial-gradient(circle at 85% 30%,#e8590c 0,transparent 38%),
+    radial-gradient(circle at 60% 90%,#7048e8 0,transparent 45%),linear-gradient(160deg,#151a30,#2a1b2e)}
+  .solid .wall{display:none}
+  .win{position:relative;border-radius:var(--r);padding:var(--pad);background:var(--bg);backdrop-filter:blur(var(--blur)) saturate(var(--sat));
+    border:1px solid var(--line);box-shadow:var(--shadow)}
+  .solid .win{background:var(--bg-solid);backdrop-filter:none}
+  .hd{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .logo{width:18px;height:18px;border-radius:6px;background:linear-gradient(135deg,var(--ax),#fff6);flex:none}
+  .ttl{font-weight:600;font-size:14px}
+  .sub{font-size:12px;color:var(--soft)}
+  .sp{flex:1}
+  .ref{font-size:12px;color:var(--soft)}
+  .lbl{font-size:var(--lbl-size);color:var(--soft);text-transform:var(--lbl-case);letter-spacing:var(--lbl-ls);margin:14px 0 6px}
+  .list{display:flex;flex-direction:column;gap:2px}
+  .row{position:relative;display:flex;align-items:center;gap:9px;height:var(--row);padding:0 10px;border-radius:var(--r2);font-size:13px}
+  .row:hover{background:#ffffff0d}
+  .row.sel{background:var(--sel-bg)}
+  .row.sel::before{content:"";position:absolute;left:0;top:25%;bottom:25%;width:var(--sel-bar);border-radius:2px;background:var(--ax)}
+  .ic{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;font-size:11px;font-weight:700;color:#111;flex:none}
+  .nm{flex:1;white-space:nowrap}
+  .nm i{font-style:normal;color:var(--soft)}
+  .t{color:var(--soft);font-size:12px;font-family:var(--num);min-width:44px;text-align:right}
+  .pb{width:56px;height:var(--bar-h);border-radius:9px;background:#ffffff1a;overflow:hidden;flex:none}
+  .pb>span{display:block;height:100%;border-radius:9px}
+  .pc{font-family:var(--num);font-weight:600;min-width:36px;text-align:right}
+  .chev{color:var(--soft)}
+  .card{margin-top:10px;padding:12px;border-radius:var(--r2);background:var(--card-bg);border:1px solid var(--line)}
+  .m{margin-top:10px}
+  .m .top{display:flex;font-size:12.5px;margin-bottom:6px}
+  .m .top i{font-style:normal;color:var(--soft)}
+  .m .top b{margin-left:auto;font-family:var(--num)}
+  .m .pb{width:100%;height:calc(var(--bar-h) + 2px)}
+  .ok{background:#3ccf91}.warn{background:#f5b84a}.crit{background:#f2545b}.neu{background:#ffffff59}
+  .seg{display:flex;gap:4px;padding:3px;border-radius:calc(var(--r2) + 3px);background:#ffffff0f}
+  .seg span{flex:1;text-align:center;font-size:12.5px;padding:6px 0;border-radius:var(--r2);color:var(--soft)}
+  .seg .on{background:var(--ax);color:#0d1118;font-weight:600}
+  .sl{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:12.5px}
+  .sl .tr{flex:1;height:4px;border-radius:4px;background:#ffffff24;position:relative}
+  .sl .tr span{position:absolute;left:0;top:0;bottom:0;width:30%;border-radius:4px;background:var(--ax)}
+  .sl .tr span::after{content:"";position:absolute;right:-7px;top:-5px;width:14px;height:14px;border-radius:50%;background:#fff}
+  .sl b{font-family:var(--num);color:var(--ax);font-weight:600}
+  .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+  .btn{font-size:12.5px;padding:7px 14px;border-radius:var(--btn-r);background:#ffffff12;border:1px solid var(--line)}
+  .btn.pri{background:var(--ax);color:#0d1118;font-weight:600;border-color:transparent;box-shadow:var(--glow)}
+
+  /* A — Графит: строгий, плотный, стекло еле заметно */
+  .a{--r:14px;--r2:8px;--pad:14px;--row:36px;--bg:rgba(24,25,30,.84);--bg-solid:#18191e;--blur:22px;--sat:1.1;--line:rgba(255,255,255,.08);
+     --shadow:0 12px 32px #0006;--soft:#9aa1ae;--sel-bg:#ffffff0f;--sel-bar:3px;--bar-h:5px;--card-bg:#ffffff08;--num:inherit;
+     --lbl-size:12px;--lbl-case:none;--lbl-ls:0;--btn-r:8px;--glow:none}
+  /* B — Стекло: мягче, воздушнее, акцент светится */
+  .b{--r:22px;--r2:14px;--pad:18px;--row:42px;--bg:rgba(34,36,48,.52);--bg-solid:#22242f;--blur:40px;--sat:1.5;--line:rgba(255,255,255,.15);
+     --shadow:inset 0 1px 0 #ffffff1f,0 18px 44px #0007;--soft:#b3bacb;--sel-bg:color-mix(in srgb,var(--ax) 18%,transparent);--sel-bar:0px;--bar-h:6px;
+     --card-bg:#ffffff0d;--num:inherit;--lbl-size:12.5px;--lbl-case:none;--lbl-ls:0;--btn-r:20px;--glow:0 0 18px color-mix(in srgb,var(--ax) 45%,transparent)}
+  /* C — Контур: технический, моно-цифры, тонкие линии */
+  .c{--r:12px;--r2:6px;--pad:14px;--row:33px;--bg:rgba(14,15,19,.88);--bg-solid:#0e0f13;--blur:18px;--sat:1;--line:rgba(255,255,255,.12);
+     --shadow:0 10px 28px #0007;--soft:#8b93a3;--sel-bg:transparent;--sel-bar:2px;--bar-h:3px;--card-bg:transparent;
+     --num:"Cascadia Mono",Consolas,ui-monospace,monospace;--lbl-size:10.5px;--lbl-case:uppercase;--lbl-ls:.12em;--btn-r:6px;--glow:none}
+  .c .row.sel{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ax) 55%,transparent)}
+  .c .card{border-style:dashed}
+</style></head><body>
+
+<div class="bar">
+  <span>Акцент:</span>
+  <button class="sw on" style="background:#8fcdff" data-c="#8fcdff"></button>
+  <button class="sw" style="background:#a7eddd" data-c="#a7eddd"></button>
+  <button class="sw" style="background:#bdb1ff" data-c="#bdb1ff"></button>
+  <button class="sw" style="background:#ffb893" data-c="#ffb893"></button>
+  <button class="sw" style="background:#c6f36b" data-c="#c6f36b"></button>
+  <button class="tg" id="solid">Фон: стекло</button>
+</div>
+
+<div class="grid">
+  <div><div class="mock a"><div class="wall"></div></div>
+    <p class="cap"><b>A · Графит.</b> Строгий и плотный. Стекло еле просвечивает, скругления небольшие, акцент только на выбранном и на действиях.</p></div>
+  <div><div class="mock b"><div class="wall"></div></div>
+    <p class="cap"><b>B · Стекло.</b> Мягче и воздушнее. Фон заметно просвечивает, скругления крупные, выбранное подсвечено акцентом, главная кнопка светится.</p></div>
+  <div><div class="mock c"><div class="wall"></div></div>
+    <p class="cap"><b>C · Контур.</b> Технический. Цифры моноширинные, подписи капсом, тонкие линии и полосы, акцент в виде обводки.</p></div>
+</div>
+
+<template id="t">
+  <div class="win">
+    <div class="hd"><div class="logo"></div><span class="ttl">Arcanix</span><span class="sub">· Лимиты агентов</span><span class="sp"></span><span class="ref">4 мин назад ⟳</span></div>
+    <div class="list">
+      <div class="row"><span class="ic" style="background:#d9dde6">C</span><span class="nm">Codex <i>· Plus</i></span><span class="t">45m</span><span class="pb"><span class="crit" style="width:2%"></span></span><span class="pc">0%</span><span class="chev">›</span></div>
+      <div class="row sel"><span class="ic" style="background:#e3835b">✳</span><span class="nm">Claude <i>· Pro</i></span><span class="t">5h 35m</span><span class="pb"><span class="crit" style="width:10%"></span></span><span class="pc">10%</span><span class="chev">›</span></div>
+      <div class="row"><span class="ic" style="background:#7aa7ff">A</span><span class="nm">Antigravity</span><span class="t">19h 38m</span><span class="pb"><span class="ok" style="width:98%"></span></span><span class="pc">98%</span><span class="chev">›</span></div>
+      <div class="row"><span class="ic" style="background:#c9b8ff">⌘</span><span class="nm">Copilot <i>· Free</i></span><span class="t">19d 8h</span><span class="pb"><span class="neu" style="width:100%"></span></span><span class="pc">100%</span><span class="chev">›</span></div>
+    </div>
+    <div class="card">
+      <div style="display:flex;font-size:13.5px;font-weight:600">Claude<span class="sp"></span><span class="sub" style="font-weight:400">Остаток ⇅</span></div>
+      <div class="m"><div class="top">5h&nbsp;<i>· сброс через 25 мин</i><b>77%</b></div><div class="pb"><span class="ok" style="width:77%"></span></div></div>
+      <div class="m"><div class="top">Неделя&nbsp;<i>· сброс через 5ч 35м</i><b>10%</b></div><div class="pb"><span class="crit" style="width:10%"></span></div></div>
+    </div>
+    <div class="lbl">Материал окна</div>
+    <div class="seg"><span class="on">Акрил</span><span>Слюда</span><span>Сплошной</span></div>
+    <div class="sl">Затемнение<div class="tr"><span></span></div><b>30%</b></div>
+    <div class="btns"><span class="btn">Сбросить</span><span class="btn pri">Применить</span></div>
+  </div>
+</template>
+
+<script>
+  const t=document.getElementById('t');
+  document.querySelectorAll('.mock').forEach(m=>m.appendChild(t.content.cloneNode(true)));
+  document.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{
+    document.querySelectorAll('.sw').forEach(x=>x.classList.remove('on'));b.classList.add('on');
+    document.querySelectorAll('.mock').forEach(m=>m.style.setProperty('--ax',b.dataset.c));
+  });
+  const s=document.getElementById('solid');
+  s.onclick=()=>{const on=document.querySelector('.grid').classList.toggle('solid');s.textContent='Фон: '+(on?'сплошной':'стекло')};
+</script>
+</body></html>

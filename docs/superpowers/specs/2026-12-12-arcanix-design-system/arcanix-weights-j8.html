@@ -1,0 +1,55 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&family=Manrope:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>@font-face{font-family:"Medeo Sans";src:url("https://cdn.jsdelivr.net/gh/DNFDEVS/medeo-font@main/fonts/MedeoSans/webfonts/MedeoSansVariable.woff2") format("woff2");font-weight:100 900;font-display:swap}</style>
+<style>
+  body{margin:0;font-family:var(--font-sans,system-ui);color:var(--foreground,#171717);background:var(--background,#fff)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-bottom:22px}
+  h3{font-size:15px;margin:0 0 8px}
+  .cap{margin:8px 2px 0;font-size:13px;line-height:1.45;color:var(--muted-foreground,#666)}
+  .cap b{color:var(--foreground,#171717)}
+  .mock{--ax:#8fcdff;--txt:#eef1f7;--soft:#aeb5c5;--line:rgba(255,255,255,.13);position:relative;overflow:hidden;border-radius:var(--radius,10px);
+    padding:18px;isolation:isolate;color:var(--txt);background:#1a1d2a}
+  .wall{position:absolute;inset:0;z-index:-1;background:radial-gradient(circle at 18% 22%,#3b5bdb 0,transparent 42%),
+    radial-gradient(circle at 85% 30%,#e8590c 0,transparent 38%),radial-gradient(circle at 60% 90%,#7048e8 0,transparent 45%),linear-gradient(160deg,#151a30,#2a1b2e)}
+  .win{border-radius:22px;padding:18px;background:rgba(27,28,38,.63);backdrop-filter:blur(40px) saturate(1.35);border:1px solid var(--line);
+    box-shadow:inset 0 1px 0 #ffffff1c,0 18px 44px #0007}
+  .d{font-size:26px;font-weight:var(--ws);margin-bottom:10px}
+  .row{font-weight:var(--wb);display:flex;align-items:center;gap:8px;height:42px;padding:0 10px;border-radius:14px;font-size:14px;white-space:nowrap;
+    background:color-mix(in srgb,var(--ax) 17%,transparent)}
+  .row i{font-style:normal;color:var(--soft)}
+  .sp{flex:1}.t{color:var(--soft);font-size:12.5px}.pc{font-weight:var(--ws)}
+  .c{font-weight:var(--wb);font-size:12.5px;color:var(--soft);margin:8px 0 10px}
+  .n{font-size:20px;font-weight:var(--ws);letter-spacing:.01em}
+  .body{font-weight:var(--wb);font-size:14px;line-height:1.45;margin:8px 0 12px}
+  .b{display:inline-block;font-size:13px;padding:7px 16px;border-radius:20px;background:var(--ax);color:#0d1118;font-weight:var(--ws)}
+  .b2{display:inline-block;font-size:13px;padding:7px 16px;border-radius:20px;background:#ffffff12;border:1px solid var(--line);margin-left:6px}
+</style></head><body>
+<div id="g"></div>
+<template id="t">
+  <div class="mock"><div class="wall"></div><div class="win">
+    <div class="d">Оформление</div>
+    <div class="row">Claude <i>· Pro</i><span class="sp"></span><span class="t">5h 35m</span><span class="pc">10%</span></div>
+    <div class="c">сброс через 25 мин · обновлено 4 мин назад</div>
+    <div class="n">0123456789 · 77% · 19d 8h</div>
+    <div class="body">Наведите на сектор и нажмите, чтобы закрепить выбор. Съешь же ещё этих мягких французских булок.</div>
+    <span class="b">Применить</span><span class="b2">Сбросить</span>
+  </div></div>
+</template>
+<script>
+const F=[
+ ['Medeo Sans','"Medeo Sans",sans-serif',[[400,600,'Как было: 400 / 600'],[400,500,'Легче акценты: 400 / 500'],[300,500,'Легче всё: 300 / 500']]],
+ ['Manrope','Manrope,sans-serif',[[400,600,'Как было: 400 / 600'],[400,500,'Легче акценты: 400 / 500'],[300,500,'Легче всё: 300 / 500']]],
+ ['Golos Text','"Golos Text",sans-serif',[[400,600,'Как было: 400 / 600'],[400,500,'Легче акценты: 400 / 500']]],
+];
+const g=document.getElementById('g'),t=document.getElementById('t');
+F.forEach(([name,fam,vs])=>{
+  g.insertAdjacentHTML('beforeend',`<h3>${name}</h3>`);
+  const grid=document.createElement('div');grid.className='grid';g.appendChild(grid);
+  vs.forEach(([wb,ws,cap])=>{const w=document.createElement('div');w.appendChild(t.content.cloneNode(true));
+    const m=w.querySelector('.mock');m.style.fontFamily=fam;m.style.setProperty('--wb',wb);m.style.setProperty('--ws',ws);
+    w.insertAdjacentHTML('beforeend',`<p class="cap"><b>${cap}.</b> Первое число — обычный текст, второе — заголовки, проценты, кнопки.</p>`);grid.appendChild(w)});
+});
+</script>
+</body></html>
