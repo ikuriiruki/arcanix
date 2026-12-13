@@ -18,6 +18,8 @@ struct State {
     pressed: bool,
     hover: bool,
     pos: Option<Tween>,
+    /// 0 = at rest, 1 = fully pressed (scaled to `interaction.press_scale`).
+    press: Option<Tween>,
     blend: Option<(button::Style, button::Style, Tween)>,
 }
 impl Focusable for State {
@@ -41,6 +43,15 @@ enum Kind {
     Slide(f32, f32, f32, f32),
     Segments(usize, usize),
     Menu,
+}
+impl Kind {
+    fn position(self) -> f32 {
+        match self {
+            Kind::Segments(_, i) => i as f32,
+            Kind::Toggle(on) | Kind::Check(on) => u8::from(on) as f32,
+            _ => 0.,
+        }
+    }
 }
 struct Control<'a, M> {
     id: Id,
@@ -198,7 +209,7 @@ fn sample(
     let mut s = b;
     let c = mix(bg(a), bg(b), p);
     s.background = Some(c.into());
-    s.text_color = if k == ButtonClass::Primary && c.a == 1. {
+    s.text_color = if matches!(k, ButtonClass::Primary | ButtonClass::Glow) && c.a == 1. {
         on_accent(c)
     } else {
         mix(a.text_color, b.text_color, p)
@@ -356,14 +367,14 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for Control<'_, M> {
             s.blend = Some((a, goal, tw));
             sh.request_redraw()
         }
-        let pos = match self.kind {
-            Kind::Segments(_, i) => i as f32,
-            Kind::Toggle(on) | Kind::Check(on) => u8::from(on) as f32,
-            _ => 0.,
-        };
+        let pos = self.kind.position();
         let tw = s.pos.get_or_insert(Tween::settled(pos));
         tw.target(pos, now, &self.theme, "base", false);
-        if tw.running(now) || s.blend.unwrap().2.running(now) {
+        let running = tw.running(now);
+        let down = f32::from(u8::from(status == button::Status::Pressed));
+        let press = s.press.get_or_insert(Tween::settled(down));
+        press.target(down, now, &self.theme, "fast", false);
+        if running || press.running(now) || s.blend.unwrap().2.running(now) {
             sh.request_redraw()
         }
     }
@@ -394,7 +405,10 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for Control<'_, M> {
         let b = l.bounds();
         let st = t.state.downcast_ref::<State>();
         let now = Instant::now();
-        let pos = st.pos.map(|x| x.value(now)).unwrap_or(0.);
+        let pos = st
+            .pos
+            .map(|x| x.value(now))
+            .unwrap_or_else(|| self.kind.position());
         let a = th.c("accent");
         let quad = |r: &mut Renderer, bounds: Rectangle, c: Color, rad: f32| {
             r.fill_quad(
@@ -440,27 +454,33 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for Control<'_, M> {
                     .unwrap_or_else(|| {
                         button::Catalog::style(th, &self.class, button::Status::Active)
                     });
+                // Only the body shrinks. Text glyphs snap to whole pixels, so
+                // transforming them makes the label hop by a pixel mid-press;
+                // 3 % of a 14 px label is invisible anyway.
+                let k = st.press.map_or(0., |x| x.value(now));
+                let scale = if reduced() {
+                    1.
+                } else {
+                    1. - (1. - th.n("interaction.press_scale")) * k
+                };
+                let (w, h) = (b.width * scale, b.height * scale);
+                let mut border = s.border;
+                border.radius = border.radius * scale;
                 r.fill_quad(
                     renderer::Quad {
-                        bounds: b,
-                        border: s.border,
+                        bounds: Rectangle {
+                            x: b.center_x() - w / 2.,
+                            y: b.center_y() - h / 2.,
+                            width: w,
+                            height: h,
+                        },
+                        border,
                         shadow: s.shadow,
                         ..Default::default()
                     },
                     bg(s),
                 );
-                if st.pressed && !reduced() {
-                    let scale = th.n("interaction.press_scale");
-                    let v =
-                        iced::Vector::new(b.center_x() * (1. - scale), b.center_y() * (1. - scale));
-                    r.with_transformation(
-                        iced::Transformation::translate(v.x, v.y)
-                            * iced::Transformation::scale(scale),
-                        |r| child(r, s.text_color),
-                    )
-                } else {
-                    child(r, s.text_color)
-                }
+                child(r, s.text_color)
             }
             Kind::Check(_) => {
                 use iced::advanced::svg::{Renderer as _, Svg};
@@ -471,18 +491,20 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for Control<'_, M> {
                     width: d,
                     height: d,
                 };
-                quad(
-                    r,
-                    bounds,
+                // Snap the box to physical pixels so both edges anti-alias alike.
+                r.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        border: iced::Border::default().rounded(th.n("controls.check_radius")),
+                        snap: true,
+                        ..Default::default()
+                    },
                     mix(th.c("surface.control"), a, pos),
-                    th.n("controls.check_radius"),
                 );
                 if pos > 0. {
                     r.draw_svg(
-                        Svg::new(th.handle(Icon::Check))
-                            .color(on_accent(a))
-                            .opacity(pos),
-                        bounds,
+                        Svg::new(bold_check()).color(on_accent(a)).opacity(pos),
+                        bounds.shrink(d / 9.),
                         *vp,
                     )
                 }
@@ -610,6 +632,30 @@ fn focus_state() {
     assert!(!f.visible && !f.is_focused());
 }
 
+/// The theme stroke is tuned for 16–24 px icons; inside an 18 px box it reads
+/// as a hairline, so the checkbox mark gets its own heavier stroke.
+fn bold_check() -> iced::widget::svg::Handle {
+    static H: std::sync::OnceLock<iced::widget::svg::Handle> = std::sync::OnceLock::new();
+    H.get_or_init(|| {
+        iced::widget::svg::Handle::from_memory(
+            ICONS[Icon::Check as usize]
+                .replace("stroke-width=\"2\"", "stroke-width=\"3\"")
+                .into_bytes(),
+        )
+    })
+    .clone()
+}
+#[test]
+fn mix_from_transparent_keeps_hue() {
+    let white = Color::from_rgba(1., 1., 1., 0.08);
+    let m = mix(Color::TRANSPARENT, white, 0.5);
+    assert_eq!((m.r, m.g, m.b), (1., 1., 1.));
+    assert!((m.a - 0.04).abs() < 1e-6);
+    assert_eq!(
+        mix(Color::TRANSPARENT, Color::TRANSPARENT, 0.5),
+        Color::TRANSPARENT
+    );
+}
 struct InheritedIcon(Icon, f32);
 pub fn glyph<'a, M: 'a>(icon: Icon, size: f32) -> El<'a, M> {
     Element::new(InheritedIcon(icon, size))
@@ -652,4 +698,57 @@ fn segment_mask() {
     assert_eq!(rounded_inset(18., 18., 36.), 0.);
     assert_eq!(rounded_inset(18., 0., 36.), 18.);
     assert_eq!(rounded_inset(18., 7., 36.), rounded_inset(18., 29., 36.))
+}
+pub fn backdrop<'a, M: 'a>(t: &ArcanixTheme, key: &str, content: El<'a, M>) -> El<'a, M> {
+    backdrop_alpha(t, key, content, 1.)
+}
+pub fn backdrop_alpha<'a, M: 'a>(
+    t: &ArcanixTheme,
+    key: &str,
+    mut content: El<'a, M>,
+    opacity: f32,
+) -> El<'a, M> {
+    use super::Background as Bg;
+    use iced::Length::Fill;
+    let Some(bg) = t.file.backgrounds.get(key) else {
+        return content;
+    };
+    match bg {
+        Bg::Solid { color } => container(content)
+            .class(Surface::Tile(hex(color).unwrap().scale_alpha(opacity)))
+            .into(),
+        Bg::Washes { base, layers } => {
+            for (a, c) in layers {
+                content = container(content)
+                    .class(Surface::Wash(*a, hex(c).unwrap().scale_alpha(opacity)))
+                    .into()
+            }
+            container(content)
+                .class(Surface::Tile(hex(base).unwrap().scale_alpha(opacity)))
+                .into()
+        }
+        Bg::Image { fit, .. } => {
+            let Some(h) = t.assets.images.get(key) else {
+                return content;
+            };
+            iced::widget::stack![content]
+                .push_under(
+                    iced::widget::image(h.clone())
+                        .opacity(opacity)
+                        .border_radius(if key == "card" {
+                            t.n("radius.control")
+                        } else {
+                            0.
+                        })
+                        .width(Fill)
+                        .height(Fill)
+                        .content_fit(match fit {
+                            Fit::Contain => iced::ContentFit::Contain,
+                            Fit::Cover => iced::ContentFit::Cover,
+                        }),
+                )
+                .clip(true)
+                .into()
+        }
+    }
 }

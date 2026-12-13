@@ -1,7 +1,11 @@
 use super::*;
 impl Gallery {
-    pub(super) fn panel(&self, i: usize) -> El<'_> {
-        let t = &self.theme;
+    pub(super) fn panel<'a>(&'a self, t: &'a ArcanixTheme, i: usize) -> El<'a> {
+        let accent = if std::ptr::eq(t, &self.theme) {
+            &self.hex[i]
+        } else {
+            t.value("accent").as_str().unwrap()
+        };
         let mut c = iced::widget::column![t.text("title", "Оформление")].spacing(12);
         let group = |k: &'static str| {
             let options = &t.field(k).options;
@@ -80,7 +84,7 @@ impl Gallery {
             .push(sw)
             .push(
                 container(
-                    text_input("#RRGGBB", &self.hex[i])
+                    text_input("#RRGGBB", accent)
                         .id(format!("hex{i}"))
                         .on_input(move |s| Msg::Hex(i, s))
                         .on_submit(Msg::Submit(i))
@@ -91,7 +95,7 @@ impl Gallery {
                     self.keyboard == Some(iced::widget::Id::from(format!("hex{i}"))),
                 )),
             );
-        if self.hex[i].len() != 7 || hex(&self.hex[i]).is_none() {
+        if accent.len() != 7 || hex(accent).is_none() {
             c = c.push(
                 t.text("caption", "Введите цвет в формате #RRGGBB")
                     .class(Some(t.c("level.critical"))),
@@ -100,6 +104,8 @@ impl Gallery {
         c = c
             .push(t.text("caption", "Скругление"))
             .push(group("roundness"))
+            .push(t.text("caption", "Начертание"))
+            .push(group("font.weights"))
             .push(range("motion.speed", 3.))
             .push(press(
                 t,

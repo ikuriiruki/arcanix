@@ -1,33 +1,83 @@
-use super::*;
+use super::{controls::level, *};
 impl Gallery {
-    pub(super) fn examples(&self) -> El<'_> {
-        let t = &self.theme;
+    pub(super) fn examples<'a>(&'a self, t: &'a ArcanixTheme) -> El<'a> {
+        let sub = |s: &'static str| t.text("body", s).class(Some(t.c("text.secondary")));
+        let tile = |bg: &str, fg: &str, s: &'static str| {
+            container(t.text("strong", s).class(Some(t.c(fg))))
+                .center_x(24)
+                .center_y(24)
+                .class(Tile(t.c(bg)))
+        };
         let mut c = iced::widget::column![
             row![
-                t.text("title", "Лимиты агентов"),
+                container(Space::new())
+                    .width(20)
+                    .height(20)
+                    .class(Tile(t.c("accent"))),
+                t.text("title", "Arcanix"),
+                sub("· Лимиты агентов"),
                 Space::new().width(Fill),
-                t.text("caption", "4 мин назад"),
-                t.icon(Icon::Refresh, 16., t.c("text.secondary"))
+                sub("4 мин назад"),
+                t.icon(Icon::Refresh, 14., t.c("text.secondary"))
             ]
+            .align_y(Center)
             .spacing(8)
         ]
-        .spacing(10);
-        for (name, time, k, v) in [
-            ("Codex · Plus", "45m", "critical", 0.),
-            ("Claude · Pro", "5h 35m", "critical", 10.),
-            ("Antigravity", "19h 38m", "ok", 98.),
-            ("Copilot · Free", "19d 8h", "neutral", 100.),
+        .spacing(6);
+        for (logo, name, plan, time, k, v) in [
+            (
+                tile("example.logo0.bg", "example.logo0.fg", "C"),
+                "Codex",
+                " · Plus",
+                "45m",
+                "neutral",
+                0.,
+            ),
+            (
+                tile("example.logo1.bg", "example.logo1.fg", "✳"),
+                "Claude",
+                " · Pro",
+                "5h 35m",
+                "critical",
+                10.,
+            ),
+            (
+                tile("example.logo2.bg", "example.logo2.fg", "A"),
+                "Antigravity",
+                "",
+                "19h 38m",
+                "ok",
+                98.,
+            ),
+            (
+                tile("example.logo3.bg", "example.logo3.fg", "⌘"),
+                "Copilot",
+                " · Free",
+                "19d 8h",
+                "neutral",
+                100.,
+            ),
         ] {
             c = c.push(press(
                 t,
                 name,
                 row![
-                    container(t.text("strong", name[..1].to_owned()))
-                        .center_x(28)
-                        .center_y(28)
-                        .class(Tile(t.c("surface.control"))),
-                    self.bar(k, v, &format!("{name}    {time}")),
-                    t.icon(Icon::ChevronRight, 16., t.c("text.secondary"))
+                    logo,
+                    row![t.text("strong", name), sub(plan)].width(Fill),
+                    // Long times wrap onto two lines, as in the reference.
+                    t.text("body", time)
+                        .class(Some(t.c("text.secondary")))
+                        .wrapping(iced::widget::text::Wrapping::Word)
+                        .align_x(iced::alignment::Horizontal::Right)
+                        .width(56),
+                    container(
+                        progress_bar(0.0..=100., v)
+                            .class(level(k))
+                            .girth(t.n("size.bar"))
+                    )
+                    .width(56),
+                    container(t.text("strong", format!("{v}%"))).align_right(40),
+                    t.icon(Icon::ChevronRight, 14., t.c("text.secondary"))
                 ]
                 .align_y(Center)
                 .spacing(8),
@@ -35,20 +85,96 @@ impl Gallery {
                 Some(Msg::Noop),
             ))
         }
-        c = c.push(
-            container(
-                iced::widget::column![
-                    t.text("strong", "Claude"),
-                    self.bar("ok", 77., "5h · сброс через 25 мин"),
-                    self.bar("critical", 10., "Неделя · сброс через 5ч 35м")
+        let limit = |head: &'static str, tail: &'static str, k: &'static str, v: f32| {
+            iced::widget::column![
+                row![
+                    t.text("strong", head),
+                    sub(tail),
+                    Space::new().width(Fill),
+                    t.text("strong", format!("{v}%"))
+                ],
+                progress_bar(0.0..=100., v)
+                    .class(level(k))
+                    .girth(t.n("size.bar"))
+            ]
+            .spacing(8)
+        };
+        let material = &t.field("material").options;
+        let picked = material
+            .iter()
+            .position(|o| t.value("material") == &o.value)
+            .unwrap_or(0);
+        let dim = t.n("darkening");
+        c = c
+            .push(backdrop(
+                t,
+                "card",
+                container(
+                    iced::widget::column![
+                        row![
+                            t.text("title", "Claude"),
+                            Space::new().width(Fill),
+                            sub("Остаток ⇅")
+                        ],
+                        limit("5h", " · сброс через 25 мин", "ok", 77.),
+                        limit("Неделя", " · сброс через 5ч 35м", "critical", 10.)
+                    ]
+                    .spacing(14),
+                )
+                .class(Card)
+                .padding(t.n("space.card"))
+                .into(),
+            ))
+            .push(Space::new().height(6))
+            .push(sub("Материал окна"))
+            .push(segments(
+                t,
+                "ex-material",
+                material.iter().map(|o| o.label.clone()).collect(),
+                picked,
+                move |n| Msg::Set("material".into(), json!(material[n].value)),
+            ))
+            .push(
+                row![
+                    t.text("body", "Затемнение"),
+                    container(slider(t, "ex-dim", 0., 95., dim, 1., |x| {
+                        Msg::Set("darkening".into(), json!(x))
+                    }))
+                    .width(Fill),
+                    t.text("strong", format!("{dim:.0}%"))
+                        .class(Some(t.c("accent")))
                 ]
-                .spacing(12),
+                .align_y(Center)
+                .spacing(14),
             )
-            .class(Card)
-            .padding(t.n("space.card")),
-        );
+            .push(
+                row![
+                    Space::new().width(Fill),
+                    press(
+                        t,
+                        "ex-reset",
+                        t.text("strong", "Сбросить"),
+                        Secondary,
+                        Some(Msg::Reset)
+                    ),
+                    press(
+                        t,
+                        "ex-apply",
+                        t.text("strong", "Применить"),
+                        Glow,
+                        Some(Msg::Noop)
+                    )
+                ]
+                .spacing(10),
+            );
+        // The backdrop the original screenshot sits on: navy with blue, amber and
+        // violet washing in from the edges.
+        // Nested so each layer takes the card's size; a stack inside the scrolling
+        // page would size itself from a Fill layer and collapse.
+        let stage = container(container(c).class(Panel).padding(16).width(380)).padding(28);
+        let stage = backdrop(t, "example", stage.into());
         iced::widget::column![
-            container(c).class(Panel).padding(16).width(380),
+            stage,
             press(
                 t,
                 "show",
@@ -56,7 +182,7 @@ impl Gallery {
                 Secondary,
                 Some(Msg::Dialog)
             ),
-            self.panel(1)
+            self.panel(t, 1)
         ]
         .spacing(20)
         .into()

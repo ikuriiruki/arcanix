@@ -1,5 +1,6 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
+  "backgrounds":{"example":{"type":"washes","base":"#141a33","layers":[[3.14,"#5a2ea6"],[-2.2,"#c2561c"],[0.6,"#2f56c8"]]}},
   "id": "arcanix",
   "name": "Arcanix",
   "settingsVersion": 1,
@@ -147,9 +148,51 @@
       "min": 0.5,
       "max": 3,
       "step": 0.1
+    },
+    {
+      "key": "font.weights",
+      "label": "Начертание",
+      "type": "enum",
+      "default": "regular",
+      "portable": true,
+      "options": [
+        {
+          "value": "light",
+          "label": "300 / 500",
+          "tokens": {
+            "font.display.weight": 500,
+            "font.title.weight": 500,
+            "font.strong.weight": 500,
+            "font.body.weight": 300,
+            "font.caption.weight": 300
+          }
+        },
+        {
+          "value": "regular",
+          "label": "400 / 600",
+          "tokens": {
+            "font.display.weight": 600,
+            "font.title.weight": 600,
+            "font.strong.weight": 600,
+            "font.body.weight": 400,
+            "font.caption.weight": 400
+          }
+        }
+      ]
     }
   ],
   "tokens": {
+    "example.logo0.bg": "#e4e4ea",
+    "example.logo0.fg": "#202028",
+    "example.logo1.bg": "#e07a4f",
+    "example.logo1.fg": "#3a1a0c",
+    "example.logo2.bg": "#6d8dff",
+    "example.logo2.fg": "#10183a",
+    "example.logo3.bg": "#c9b6ff",
+    "example.logo3.fg": "#2a1d4a",
+    "example.base": "#141a33",
+    "example.layer": "#FFFFFF33",
+    "mode":"dark",
     "window.veil": "#1B1C26",
     "window.solid": "#1E1F28",
     "window.highlight": "#FFFFFF1C",
@@ -226,6 +269,11 @@
     "menu.gap": 5,
     "menu.pop": 5,
     "menu.corner": 10,
+    "menu.ring": 68,
+    "menu.ring_gap": 10,
+    "menu.arc": 84,
+    "menu.link": 30,
+    "menu.link_deep": 18,
     "space.pad": 18,
     "space.gap": 3,
     "space.row": 10,
@@ -243,15 +291,15 @@
     "interaction.dark": 0.18,
     "interaction.focus": 2,
     "font.display.size": 28,
-    "font.display.weight": 500,
+    "font.display.weight": 600,
     "font.title.size": 17,
-    "font.title.weight": 500,
+    "font.title.weight": 600,
     "font.strong.size": 14,
-    "font.strong.weight": 500,
+    "font.strong.weight": 600,
     "font.body.size": 14,
-    "font.body.weight": 300,
+    "font.body.weight": 400,
     "font.caption.size": 12.5,
-    "font.caption.weight": 300,
+    "font.caption.weight": 400,
     "motion.fast.ms": 120,
     "motion.fast.curve": "ease-out",
     "motion.base.ms": 180,

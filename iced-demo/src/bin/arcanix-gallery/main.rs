@@ -1,5 +1,6 @@
 mod appearance;
 mod controls;
+mod debug;
 mod examples;
 mod motion;
 use iced::{
@@ -21,15 +22,22 @@ use std::time::Instant;
 mod focus;
 mod menu;
 type El<'a> = Element<'a, Msg, ArcanixTheme>;
-const PAGES: [&str; 5] = [
-    "Основы",
-    "Элементы",
-    "Круговое меню",
-    "Примеры экранов",
-    "Анимации",
+mod editor;
+const PAGE_EDITOR: usize = 5;
+const PAGE_DEBUG: usize = 6;
+const PAGES: [(&str, Icon); 7] = [
+    ("Основы", Icon::Palette),
+    ("Элементы", Icon::Controls),
+    ("Круговое меню", Icon::Menu),
+    ("Примеры экранов", Icon::Window),
+    ("Анимации", Icon::Play),
+    ("Редактор", Icon::Settings),
+    ("Отладка", Icon::Activity),
 ];
 #[derive(Debug, Clone)]
 enum Msg {
+    Edit(editor::Action),
+    FontReady(u64, bool),
     #[cfg(feature = "theme-diagnostics")]
     Capture(window::Screenshot),
     Open(window::Id),
@@ -56,11 +64,18 @@ enum Msg {
     Cancel,
     Confirm,
     Popup,
-    Frame(Instant),
+    Frame,
+    Meter(debug::Reading),
+    Stress,
+    Info(Box<iced::system::Information>),
+    Scale(f32),
+    Resized(iced::Size),
     Menu(menu::Action),
     Noop,
 }
 struct Gallery {
+    library: Library,
+    editor: editor::State,
     #[cfg(feature = "theme-diagnostics")]
     capture: Option<(usize, Instant)>,
     theme: ArcanixTheme,
@@ -76,11 +91,28 @@ struct Gallery {
     slide: f32,
     dialog: Option<bool>,
     popup: Tween,
+    /// Popup target waiting for the first frame: starting the tween on click would
+    /// spend the curve's fast opening before frames flow, which reads as a jump.
+    popup_next: Option<f32>,
     menu: menu::Wheel,
+    /// One timestamp per update, shared by `view` and `subscription`, so the frame
+    /// that renders a finished animation is also the one that stops the frame clock.
+    clock: Instant,
+    debug: debug::Stats,
 }
 impl Default for Gallery {
     fn default() -> Self {
-        let theme = ArcanixTheme::default();
+        let (library, mut errors) = Library::scan(&user_dir().into_iter().collect::<Vec<_>>());
+        let id = std::env::args()
+            .skip_while(|s| s != "--theme")
+            .nth(1)
+            .unwrap_or_else(|| "arcanix".into());
+        let loaded = library.load(&id);
+        errors.extend(loaded.errors.clone());
+        for e in &errors {
+            eprintln!("{e}")
+        }
+        let theme = ArcanixTheme::from_loaded(&loaded, Default::default()).unwrap();
         #[cfg(feature = "theme-diagnostics")]
         let capture = std::env::args()
             .any(|a| a == "--diagnose-theme")
@@ -93,12 +125,18 @@ impl Default for Gallery {
         };
         let accent = theme.value("accent").as_str().unwrap().to_string();
         Self {
+            editor: editor::State::new(&theme, errors),
+            library,
             theme,
             win: None,
             #[cfg(feature = "theme-diagnostics")]
             capture,
             generation: 0,
-            page: 0,
+            page: if loaded.errors.is_empty() {
+                0
+            } else {
+                PAGE_EDITOR
+            },
             hex: [accent.clone(), accent],
             keyboard: None,
             input: String::new(),
@@ -108,7 +146,10 @@ impl Default for Gallery {
             slide: 65.,
             dialog: None,
             popup: Tween::settled(0.),
+            popup_next: None,
             menu: Default::default(),
+            clock: Instant::now(),
+            debug: Default::default(),
         }
     }
 }
@@ -116,14 +157,28 @@ fn main() -> iced::Result {
     #[cfg(all(windows, feature = "gpu"))]
     // SAFETY: this is the first action of single-threaded main, before iced starts workers.
     unsafe {
-        std::env::set_var("WGPU_DX12_PRESENTATION_SYSTEM", "Visual")
+        std::env::set_var("WGPU_DX12_PRESENTATION_SYSTEM", "Visual");
+        // With Vulkan compiled in, wgpu's default order picks it over DX12. Keep
+        // DX12 the default; WGPU_BACKEND=vulkan still opts in.
+        if std::env::var_os("WGPU_BACKEND").is_none() {
+            std::env::set_var("WGPU_BACKEND", "dx12")
+        }
     };
     let _ = reduced();
-    iced::application(Gallery::default, Gallery::update, Gallery::view)
-        .title("Arcanix · Витрина")
-        .theme(|g: &Gallery| g.active_theme())
-        .font(FONTS[0])
-        .font(FONTS[1])
+    let initial = Gallery::default();
+    let fonts = initial.theme.assets.loaded_fonts.bytes.clone();
+    let boot = std::cell::RefCell::new(Some(initial));
+    let app = iced::application(
+        move || boot.take().unwrap_or_default(),
+        Gallery::update,
+        Gallery::view,
+    )
+    .title("Arcanix · Витрина")
+    .theme(|g: &Gallery| g.active_theme());
+    let app = fonts.into_iter().fold(app, |app, f| app.font(f));
+    FONTS
+        .iter()
+        .fold(app, |app, f| app.font(*f))
         .default_font(ArcanixTheme::default().font("body"))
         .subscription(Gallery::subscription)
         .window(window::Settings {
@@ -175,13 +230,19 @@ impl Gallery {
                 _ => None,
             }),
         ];
-        let now = Instant::now();
+        let now = self.clock;
         #[cfg(feature = "theme-diagnostics")]
         let auto = self.capture.is_some();
         #[cfg(not(feature = "theme-diagnostics"))]
         let auto = false;
-        if auto || self.popup.running(now) || self.menu.running(now) {
-            subs.push(window::frames().map(Msg::Frame))
+        subs.push(window::resize_events().map(|(_, s)| Msg::Resized(s)));
+        if auto
+            || (self.page == PAGE_DEBUG && self.debug.stress)
+            || self.popup_next.is_some()
+            || self.popup.running(now)
+            || self.menu.running(now)
+        {
+            subs.push(window::frames().map(|_| Msg::Frame))
         }
         Subscription::batch(subs)
     }
@@ -199,6 +260,7 @@ impl Gallery {
         glass::apply(id, f).map(move |ok| Msg::Applied(gen_id, ok))
     }
     fn update(&mut self, m: Msg) -> Task<Msg> {
+        self.clock = Instant::now();
         #[cfg(feature = "theme-diagnostics")]
         if let Some((i, start)) = self.capture {
             if let Msg::Capture(ref shot) = m {
@@ -240,7 +302,7 @@ impl Gallery {
                 self.capture = Some((i + 1, Instant::now()));
                 return Task::none();
             }
-            if matches!(m, Msg::Frame(_)) && start.elapsed().as_millis() > 450 {
+            if matches!(m, Msg::Frame) && start.elapsed().as_millis() > 450 {
                 if let Some(id) = self.win {
                     self.capture = Some((i, Instant::now() + std::time::Duration::from_secs(60)));
                     return window::screenshot(id).map(Msg::Capture);
@@ -258,18 +320,37 @@ impl Gallery {
                     | Msg::Focus(_)
                     | Msg::Pointer
                     | Msg::Applied(..)
-                    | Msg::Frame(_)
+                    | Msg::Frame
+                    | Msg::Info(_)
+                    | Msg::Meter(_)
+                    | Msg::Scale(_)
+                    | Msg::Resized(_)
             )
         {
             return Task::none();
         }
         match m {
+            Msg::Edit(a) => return self.edit(a),
+            Msg::FontReady(id, ok) => self.editor.ready(id, ok),
             Msg::Open(id) => {
                 self.win = Some(id);
-                return self.apply();
+                return Task::batch([
+                    self.apply(),
+                    iced::system::information().map(|i| Msg::Info(Box::new(i))),
+                    window::scale_factor(id).map(Msg::Scale),
+                    window::size(id).map(Msg::Resized),
+                ]);
             }
+            Msg::Info(i) => self.debug.info = Some(*i),
+            Msg::Scale(f) => self.debug.scale = f,
+            Msg::Resized(s) => self.debug.size = s,
             Msg::Applied(g, ok) if g == self.generation => self.theme.set_dwm_ok(ok),
-            Msg::Nav(i) => self.page = i,
+            Msg::Nav(i) => {
+                self.page = i;
+                if i == PAGE_DEBUG {
+                    return iced::system::information().map(|i| Msg::Info(Box::new(i)));
+                }
+            }
             Msg::Pointer => self.keyboard = None,
             Msg::Tab(reverse) => {
                 return iced::advanced::widget::operate(focus::Scan::new(reverse)).map(Msg::Focus);
@@ -319,7 +400,7 @@ impl Gallery {
                 }
             }
             Msg::Reset => {
-                self.theme = Default::default();
+                self.theme.reset_settings();
                 self.hex
                     .fill(self.theme.value("accent").as_str().unwrap().into());
                 return self.apply();
@@ -331,17 +412,16 @@ impl Gallery {
             Msg::Choose(i) => self.choice = i,
             Msg::Menu(a) => self.menu.update(a, &self.theme),
             Msg::Popup => {
-                let open = self.popup.to == 0.;
-                self.popup.target(
-                    if open { 1. } else { 0. },
-                    Instant::now(),
-                    &self.theme,
-                    if open { "enter" } else { "exit" },
-                    true,
-                )
+                let open = self.popup_next.unwrap_or(self.popup.to) == 0.;
+                self.popup_next = Some(if open { 1. } else { 0. })
             }
-            Msg::Frame(now) => {
-                let _ = now;
+            Msg::Meter(r) => self.debug.meter = r,
+            Msg::Stress => self.debug.stress = !self.debug.stress,
+            Msg::Frame => {
+                if let Some(v) = self.popup_next.take() {
+                    let kind = if v == 1. { "enter" } else { "exit" };
+                    self.popup.target(v, self.clock, &self.theme, kind, true)
+                }
             }
             _ => {}
         }
@@ -350,12 +430,21 @@ impl Gallery {
     fn view(&self) -> El<'_> {
         if let Some(agreed) = self.dialog {
             return iced::widget::stack![
-                layer(self.page_view(), &self.theme, true),
+                layer(
+                    backdrop(&self.theme, "window", self.page_view()),
+                    &self.theme,
+                    true
+                ),
                 self.dialog_view(agreed)
             ]
             .into();
         }
-        iced::widget::stack![layer(self.page_view(), &self.theme, false)].into()
+        iced::widget::stack![layer(
+            backdrop(&self.theme, "window", self.page_view()),
+            &self.theme,
+            false
+        )]
+        .into()
     }
     fn page_view(&self) -> El<'_> {
         let t = &self.theme;
@@ -392,13 +481,13 @@ impl Gallery {
         ]
         .align_y(Center);
         let mut nav = column![].width(204).spacing(6);
-        for (i, label) in PAGES.iter().enumerate() {
+        for (i, (label, icon)) in PAGES.iter().enumerate() {
             nav = nav.push(press(
                 t,
                 format!("nav{i}"),
                 row![
                     t.icon(
-                        Icon::ALL[13 + i],
+                        *icon,
                         18.,
                         t.c(if self.page == i {
                             "accent"
@@ -416,15 +505,17 @@ impl Gallery {
             ))
         }
         let section = match self.page {
-            0 => self.foundations(),
-            1 => self.controls(),
+            0 => self.foundations(t),
+            1 => self.controls(t),
             2 => self.menu.view(t),
-            3 => self.examples(),
-            _ => self.motion(),
+            3 => self.examples(t),
+            4 => self.motion(),
+            PAGE_EDITOR => self.editor_view(),
+            _ => self.debug(),
         };
         let center = scrollable(
             column![
-                t.text("display", PAGES[self.page]),
+                t.text("display", PAGES[self.page].0),
                 section,
                 Space::new().height(22)
             ]
@@ -440,10 +531,16 @@ impl Gallery {
                 row![
                     nav,
                     center,
-                    scrollable(self.panel(0))
-                        .id("sidebar")
-                        .width(350)
-                        .height(Fill)
+                    if self.page == PAGE_EDITOR {
+                        El::from(Space::new().width(0))
+                    } else {
+                        El::from(
+                            scrollable(self.panel(t, 0))
+                                .id("sidebar")
+                                .width(350)
+                                .height(Fill),
+                        )
+                    }
                 ]
                 .spacing(18)
             ]

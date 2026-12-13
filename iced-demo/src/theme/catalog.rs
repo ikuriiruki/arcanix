@@ -3,9 +3,11 @@ use iced::{
     Border, Font, Shadow, Vector,
     widget::{button, container, progress_bar, scrollable, svg, text, text_input},
 };
-pub const FONTS: [&[u8]; 2] = [
+pub const FONTS: [&[u8]; 4] = [
     include_bytes!("../../assets/fonts/MedeoSans-Light.ttf"),
+    include_bytes!("../../assets/fonts/MedeoSans-Regular.ttf"),
     include_bytes!("../../assets/fonts/MedeoSans-Medium.ttf"),
+    include_bytes!("../../assets/fonts/MedeoSans-SemiBold.ttf"),
 ];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
@@ -29,9 +31,10 @@ pub enum Icon {
     Window,
     Play,
     Warning,
+    Activity,
 }
 impl Icon {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Timer,
         Self::Cloud,
         Self::Music,
@@ -51,9 +54,10 @@ impl Icon {
         Self::Window,
         Self::Play,
         Self::Warning,
+        Self::Activity,
     ];
 }
-pub const ICONS: [&str; 19] = [
+pub const ICONS: [&str; 20] = [
     include_str!("../../assets/lucide/timer.svg"),
     include_str!("../../assets/lucide/cloud.svg"),
     include_str!("../../assets/lucide/music.svg"),
@@ -73,10 +77,14 @@ pub const ICONS: [&str; 19] = [
     include_str!("../../assets/lucide/app-window.svg"),
     include_str!("../../assets/lucide/play.svg"),
     include_str!("../../assets/lucide/triangle-alert.svg"),
+    include_str!("../../assets/lucide/activity.svg"),
 ];
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ButtonClass {
+    /// Accent fill.
     Primary,
+    /// Accent fill with a glow, for the one action that should stand out.
+    Glow,
     Secondary,
     Ghost,
     Row(bool),
@@ -92,21 +100,37 @@ pub enum Surface {
     Dialog,
     Scrim,
     Tile(Color),
+    /// A colour washing in from one side at the given angle (radians) and
+    /// fading out by the middle; stack several for a soft backdrop.
+    Wash(f32, Color),
+    /// A card faded as a whole (fill and border) for enter/exit animations.
+    Fade(f32),
     Track,
 }
 pub fn border(c: Color, w: f32, r: f32) -> Border {
     Border::default().color(c).width(w).rounded(r)
 }
+/// Blends in premultiplied alpha, so fading to or from a transparent colour
+/// keeps the visible hue instead of passing through dark grey.
 pub fn mix(x: Color, y: Color, t: f32) -> Color {
     let f = |a: f32, b: f32| a + (b - a) * t;
-    Color::from_rgba(f(x.r, y.r), f(x.g, y.g), f(x.b, y.b), f(x.a, y.a))
+    let a = f(x.a, y.a);
+    if a <= 0. {
+        return Color::TRANSPARENT;
+    }
+    let p = |cx: f32, cy: f32| f(cx * x.a, cy * y.a) / a;
+    Color::from_rgba(p(x.r, y.r), p(x.g, y.g), p(x.b, y.b), a)
 }
 impl iced::theme::Base for ArcanixTheme {
     fn default(_: iced::theme::Mode) -> Self {
         Default::default()
     }
     fn mode(&self) -> iced::theme::Mode {
-        iced::theme::Mode::Dark
+        if self.light() {
+            iced::theme::Mode::Light
+        } else {
+            iced::theme::Mode::Dark
+        }
     }
     fn base(&self) -> iced::theme::Style {
         iced::theme::Style {
@@ -130,7 +154,14 @@ impl ArcanixTheme {
                 600 => iced::font::Weight::Semibold,
                 _ => iced::font::Weight::Normal,
             },
-            ..Font::with_name("Medeo Sans")
+            ..Font::with_name(
+                self.assets
+                    .loaded_fonts
+                    .families
+                    .get(role)
+                    .copied()
+                    .unwrap_or(self.family),
+            )
         }
     }
     pub fn text<'a>(&self, role: &str, s: impl text::IntoFragment<'a>) -> text::Text<'a, Self> {
@@ -152,8 +183,15 @@ impl ArcanixTheme {
             .opacity(c.a)
     }
 }
-pub(super) fn icons(stroke: f32) -> Arc<Vec<svg::Handle>> {
+pub(super) fn icons(stroke: f32, overrides: &[(Icon, Vec<u8>)]) -> Arc<Vec<svg::Handle>> {
     static ICONS_DEFAULT: OnceLock<Arc<Vec<svg::Handle>>> = OnceLock::new();
+    if !overrides.is_empty() {
+        let mut v = build_icons(stroke);
+        for (i, data) in overrides {
+            Arc::make_mut(&mut v)[*i as usize] = svg::Handle::from_memory(data.clone())
+        }
+        return v;
+    }
     if stroke == 1.6 {
         ICONS_DEFAULT.get_or_init(|| build_icons(stroke)).clone()
     } else {
@@ -208,6 +246,24 @@ impl container::Catalog for ArcanixTheme {
                 return s;
             }
             Surface::Tile(c) => *c,
+            Surface::Wash(angle, c) => {
+                s.background = Some(
+                    iced::gradient::Linear::new(*angle)
+                        .add_stop(0., *c)
+                        .add_stop(0.6, c.scale_alpha(0.))
+                        .into(),
+                );
+                return s;
+            }
+            Surface::Fade(a) => {
+                let mut s = self.style(&Surface::Card);
+                if let Some(iced::Background::Color(c)) = s.background {
+                    s.background = Some(c.scale_alpha(*a).into());
+                }
+                s.border.color = s.border.color.scale_alpha(*a);
+                return s;
+            }
+            Surface::Card if self.file.backgrounds.contains_key("card") => Color::TRANSPARENT,
             Surface::Track => self.c("controls.segment_track"),
             Surface::Scrim => self.c("window.shadow"),
             Surface::Dialog => self.c("window.solid"),
@@ -265,7 +321,7 @@ impl button::Catalog for ArcanixTheme {
         let p = status == button::Status::Pressed;
         let d = status == button::Status::Disabled;
         let mut bg = match *k {
-            Primary | Segment(true) => {
+            Primary | Glow | Segment(true) => {
                 let mut a = self.c("accent");
                 if h {
                     a = mix(a, Color::WHITE, self.n("interaction.light"))
@@ -274,7 +330,7 @@ impl button::Catalog for ArcanixTheme {
                     a = mix(a, Color::BLACK, self.n("interaction.dark"))
                 }
                 s.text_color = on_accent(a);
-                if *k == Primary && !p && !d {
+                if *k == Glow && !p && !d {
                     s.shadow = Shadow {
                         color: self.c(if h { "glow.hover" } else { "glow" }),
                         offset: Vector::ZERO,

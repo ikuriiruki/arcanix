@@ -8,22 +8,31 @@ edition = "2024"
 theme-diagnostics = []
 default = ["gpu"]
 software = ["iced/tiny-skia"]
-gpu = ["iced/wgpu-bare", "dep:wgpu"]
+# web-colors: blend in sRGB like browsers, so translucent fills, glows and
+# anti-aliased text match the approved HTML mockups.
+gpu = ["iced/wgpu-bare", "iced/web-colors", "dep:wgpu"]
 
 [target.'cfg(windows)'.dependencies]
-wgpu = {version = "27", optional = true, default-features = false, features = ["dx12"]}
+wgpu = {version = "27", optional = true, default-features = false, features = ["dx12", "vulkan"]}
 
 [target.'cfg(not(windows))'.dependencies]
 wgpu = {version = "27", optional = true, default-features = false, features = ["vulkan","metal","gles"]}
 
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+roxmltree="0.21.3"
+ttf-parser="0.25.1"
 raw-window-handle = "0.6"
 log = "0.4"
-iced = { version = "0.14", default-features = false, features = ["canvas","thread-pool","x11","wayland","advanced-shaping","advanced","svg"] }
+iced = { version = "0.14", default-features = false, features = ["canvas","thread-pool","x11","wayland","advanced-shaping","advanced","svg","sysinfo","image-without-codecs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+
+[dev-dependencies]
+# Headless tests use the software renderer even in the default GPU build.
+iced = { version = "0.14", default-features = false, features = ["tiny-skia"] }
 
 [profile.dev]
 debug = 0
@@ -35,4 +44,8 @@ opt-level = 2
 
 [patch.crates-io]
 iced_wgpu = {path = "vendor/iced_wgpu"}
+# Text coverage gamma, see vendor/cryoglyph/src/shader.wgsl.
+cryoglyph = {path = "vendor/cryoglyph"}
+# Clip quad shadows to the damaged region, see vendor/iced_tiny_skia/src/engine.rs.
+iced_tiny_skia = {path = "vendor/iced_tiny_skia"}
 

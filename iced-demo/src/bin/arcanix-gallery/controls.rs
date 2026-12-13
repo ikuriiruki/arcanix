@@ -1,7 +1,6 @@
 use super::*;
 impl Gallery {
-    pub(super) fn foundations(&self) -> El<'_> {
-        let t = &self.theme;
+    pub(super) fn foundations<'a>(&'a self, t: &'a ArcanixTheme) -> El<'a> {
         let mut c = iced::widget::column![t.text("title", "Цвета")].spacing(12);
         let colors = t.colors().collect::<Vec<_>>();
         for pair in colors.chunks(2) {
@@ -41,8 +40,7 @@ impl Gallery {
         }
         c.into()
     }
-    pub(super) fn controls(&self) -> El<'_> {
-        let t = &self.theme;
+    pub(super) fn controls<'a>(&'a self, t: &'a ArcanixTheme) -> El<'a> {
         let mut c = iced::widget::column![
             t.text(
                 "caption",
@@ -54,6 +52,7 @@ impl Gallery {
         for on in [true, false] {
             let mut r = row![].spacing(8);
             for (k, label) in [
+                (Glow, "Со свечением"),
                 (Primary, "Главная"),
                 (Secondary, "Обычная"),
                 (Ghost, "Тихая"),
@@ -100,12 +99,15 @@ impl Gallery {
                     self.keyboard == Some(iced::widget::Id::new("sample-input")),
                 )),
             )
-            .push(
+            .push(backdrop(
+                t,
+                "card",
                 container(t.text("body", "Карточка"))
                     .padding(12)
                     .width(Fill)
-                    .class(Card),
-            );
+                    .class(Card)
+                    .into(),
+            ));
         for i in 0..2 {
             c = c.push(press(
                 t,
@@ -132,19 +134,13 @@ impl Gallery {
             ("critical", 10.),
             ("neutral", 100.),
         ] {
-            c = c.push(self.bar(k, v, "сброс через 25 мин"))
+            c = c.push(self.bar(t, k, v, "сброс через 25 мин"))
         }
         c.push(container(t.text("value", "19h 38m")).width(48))
             .into()
     }
-    pub(super) fn bar(&self, k: &str, v: f32, label: &str) -> El<'_> {
-        let t = &self.theme;
-        let key = match k {
-            "ok" => "level.ok",
-            "warn" => "level.warn",
-            "critical" => "level.critical",
-            _ => "level.neutral",
-        };
+    pub(super) fn bar<'a>(&'a self, t: &'a ArcanixTheme, k: &str, v: f32, label: &str) -> El<'a> {
+        let key = level(k);
         iced::widget::column![
             row![
                 t.text("caption", label.to_owned()),
@@ -157,5 +153,13 @@ impl Gallery {
         ]
         .spacing(6)
         .into()
+    }
+}
+pub(super) fn level(k: &str) -> &'static str {
+    match k {
+        "ok" => "level.ok",
+        "warn" => "level.warn",
+        "critical" => "level.critical",
+        _ => "level.neutral",
     }
 }

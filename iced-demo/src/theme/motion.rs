@@ -76,6 +76,18 @@ impl Tween {
                     .at(now.saturating_duration_since(self.start).as_secs_f32()
                         / self.duration.as_secs_f32())
     }
+    /// Time until the tween settles; zero once it has.
+    pub fn remaining(&self, now: Instant) -> Duration {
+        if self.running(now) {
+            (self.start + self.duration).saturating_duration_since(now)
+        } else {
+            Duration::ZERO
+        }
+    }
+    /// Holds the current move back, holding its start value meanwhile.
+    pub fn delay(&mut self, d: Duration) {
+        self.start += d
+    }
     pub fn target(&mut self, v: f32, now: Instant, t: &ArcanixTheme, kind: &str, opacity: bool) {
         if v == self.to {
             return;

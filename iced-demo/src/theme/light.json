@@ -1,0 +1,61 @@
+{
+  "formatVersion": 2,
+  "id": "arcanix-light",
+  "name": "Arcanix Light",
+  "extends": "arcanix",
+  "tokens": {
+    "window.shadow": "#1B27422A",
+    "window.highlight": "#0000001C",
+    "surface.card": "#FFFFFFEA",
+    "surface.control": "#00000012",
+    "surface.control-hover": "#00000021",
+    "surface.row-hover": "#0000000D",
+    "line": "#00000021",
+    "level.neutral": "#00000059",
+    "menu.sector": "#00000013",
+    "menu.hover": "#00000021",
+    "controls.segment_track": "#0000000F",
+    "controls.track": "#0000001A",
+    "controls.pressed": "#0000000A",
+    "controls.ghost": "#00000008",
+    "controls.off": "#00000026",
+    "controls.slider_track": "#00000024",
+    "mode": "light",
+    "window.veil": "#F5F7FF",
+    "window.solid": "#F4F6FC",
+    "text.primary": "#111827",
+    "text.secondary": "#404B60",
+    "level.ok": "#007548",
+    "level.warn": "#925200",
+    "level.critical": "#B42135",
+    "menu.hub": "#FFFFFFE0"
+  },
+  "fields": [
+    {
+      "key": "accent",
+      "default": "#1458AE",
+      "presets": [
+        {
+          "value": "#1458AE",
+          "label": "\u041d\u0435\u0431\u0435\u0441\u043d\u044b\u0439"
+        },
+        {
+          "value": "#006D61",
+          "label": "\u041c\u044f\u0442\u0430"
+        },
+        {
+          "value": "#6347AB",
+          "label": "\u0418\u0440\u0438\u0441"
+        },
+        {
+          "value": "#A74217",
+          "label": "\u041f\u0435\u0440\u0441\u0438\u043a"
+        },
+        {
+          "value": "#47720B",
+          "label": "\u041b\u0430\u0439\u043c"
+        }
+      ]
+    }
+  ]
+}

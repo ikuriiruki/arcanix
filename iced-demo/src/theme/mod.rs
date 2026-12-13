@@ -1,7 +1,7 @@
 mod catalog;
 pub use catalog::*;
 use iced::Color;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -9,24 +9,28 @@ use std::{
 };
 pub const DEFAULT_JSON: &str = include_str!("default.json");
 pub type ThemeSettings = BTreeMap<String, Value>;
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeFile {
+    #[serde(default)]
+    pub backgrounds: BTreeMap<String, Background>,
+    #[serde(default)]
+    pub extends: Option<String>,
     format_version: u32,
     id: String,
     name: String,
     settings_version: u32,
     fields: Vec<Field>,
     #[serde(deserialize_with = "unique_tokens")]
-    tokens: ThemeSettings,
+    pub tokens: ThemeSettings,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Field {
     pub key: String,
     pub label: String,
     #[serde(rename = "type")]
     kind: String,
-    default: Value,
+    pub default: Value,
     pub portable: bool,
     min: Option<f64>,
     max: Option<f64>,
@@ -36,13 +40,13 @@ pub struct Field {
     #[serde(default)]
     pub presets: Vec<OptionDef>,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct OptionDef {
     pub label: String,
     pub value: String,
     #[serde(default)]
     #[serde(deserialize_with = "unique_tokens")]
-    tokens: ThemeSettings,
+    pub tokens: ThemeSettings,
 }
 impl Field {
     fn valid(&self, v: &Value) -> bool {
@@ -96,19 +100,19 @@ fn color(
     if !stack.insert(k.into()) {
         return Err(format!("cycle: {k}"));
     }
-    let v = raw.get(k).ok_or_else(|| format!("unknown ref {k}"))?;
+    let v = raw.get(k).ok_or_else(|| format!("Не найдена ссылка {k}"))?;
     let c = if let Some(s) = v.as_str() {
-        hex(s).ok_or_else(|| format!("invalid color {k}"))?
+        hex(s).ok_or_else(|| format!("Неверный цвет {k}"))?
     } else {
         let r = v["ref"]
             .as_str()
-            .ok_or_else(|| format!("invalid ref {k}"))?;
+            .ok_or_else(|| format!("Неверная ссылка {k}"))?;
         let a = v["alpha"]
             .as_f64()
             .filter(|a| (0.0..=1.).contains(a))
-            .ok_or_else(|| format!("invalid alpha {k}"))?;
+            .ok_or_else(|| format!("Неверная прозрачность {k}"))?;
         if v.as_object().map(|o| o.len()) != Some(2) {
-            return Err(k.into());
+            return Err(format!("Неверное значение {k}"));
         }
         Color {
             a: a as f32,
@@ -119,7 +123,7 @@ fn color(
     out.insert(k.into(), c);
     Ok(c)
 }
-fn schema() -> &'static ThemeFile {
+pub fn base() -> &'static ThemeFile {
     static FILE: OnceLock<ThemeFile> = OnceLock::new();
     FILE.get_or_init(|| {
         count(0);
@@ -127,13 +131,13 @@ fn schema() -> &'static ThemeFile {
     })
 }
 fn validate(k: &str, v: &Value) -> bool {
-    let Some(base) = schema().tokens.get(k) else {
+    let Some(base) = self::base().tokens.get(k) else {
         return false;
     };
     match k {
         "accent" => return v.as_str().is_some_and(|s| s.len() == 7 && hex(s).is_some()),
         "motion.speed" | "darkening" | "visibility.acrylic" | "visibility.mica" => {
-            return schema()
+            return self::base()
                 .fields
                 .iter()
                 .find(|f| f.key == k)
@@ -155,11 +159,16 @@ fn validate(k: &str, v: &Value) -> bool {
                 && (n > 0. || k.starts_with("visibility") || k == "darkening" || k.ends_with(".ms"))
         });
     }
+    if k == "mode" {
+        return matches!(v.as_str(), Some("dark" | "light"));
+    }
     if k == "material" {
         return matches!(v.as_str(), Some("solid" | "mica" | "acrylic"));
     }
     if k == "font.family" {
-        return v == "Medeo Sans";
+        return v
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty() && s.len() <= 64);
     }
     if k.ends_with(".curve") {
         return v.as_str().and_then(Curve::parse).is_some();
@@ -186,11 +195,11 @@ fn resolve(
     for (k, v) in &mut raw {
         if let Some(s) = v["setting"].as_str() {
             if v.as_object().unwrap().len() != 1 || s != k {
-                return Err(format!("invalid setting {k}"));
+                return Err(format!("Неверное значение настройки {k}"));
             }
             *v = values
                 .get(s)
-                .ok_or_else(|| format!("unknown setting {s}"))?
+                .ok_or_else(|| format!("Неизвестная настройка {s}"))?
                 .clone()
         }
     }
@@ -199,20 +208,21 @@ fn resolve(
         if v.is_object() || v.as_str().and_then(hex).is_some() {
             let c = color(k, &raw, &mut HashSet::new(), &mut colors)?;
             if !validate(k, &Value::String("#ffffff".into())) || k == "accent" && c.a != 1. {
-                return Err(k.clone());
+                return Err(format!("Проверьте значение {k}"));
             }
         } else if !validate(k, v) {
-            return Err(format!("wrong type {k}"));
+            return Err(format!("Недопустимое значение токена {k}"));
         }
     }
     let n = |k: &str| raw[k].as_f64().unwrap();
     if n("menu.inner") <= 7.
         || n("menu.inner") + 2. * n("menu.corner") >= n("menu.radius")
         || n("menu.gap") >= 45.
+        || n("menu.ring") <= 2. * n("menu.corner")
         || n("controls.knob") > n("controls.toggle_height")
         || n("controls.toggle_height") > n("controls.toggle_width")
     {
-        return Err("invalid control geometry".into());
+        return Err("Проверьте размеры меню, кнопок и переключателей".into());
     }
     Ok((
         Tokens {
@@ -248,34 +258,48 @@ fn unique_tokens<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ThemeSettings
 }
 pub fn parse(json: &str) -> Result<ThemeFile, String> {
     let f: ThemeFile = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    if f.format_version != 1 || f.settings_version == 0 || f.id.is_empty() || f.name.is_empty() {
-        return Err("invalid metadata".into());
+    check(f)
+}
+pub fn check(f: ThemeFile) -> Result<ThemeFile, String> {
+    if f.extends.is_some()
+        || f.format_version != 2
+        || f.settings_version == 0
+        || f.id.is_empty()
+        || f.name.is_empty()
+    {
+        return Err("Неверная версия или название темы".into());
     }
-    for k in schema().tokens.keys() {
+    for (k, b) in &f.backgrounds {
+        if !matches!(k.as_str(), "window" | "card" | "example") {
+            return Err(format!("Проверьте значение {k}"));
+        }
+        b.validate()?;
+    }
+    for k in self::base().tokens.keys() {
         if !f.tokens.contains_key(k) {
-            return Err(format!("missing {k}"));
+            return Err(format!("Нет токена {k}"));
         }
     }
-    if f.tokens.len() != schema().tokens.len() {
-        return Err("unexpected token".into());
+    if f.tokens.len() != self::base().tokens.len() {
+        return Err("В теме есть неизвестный токен".into());
     }
     let mut keys = HashSet::new();
     let mut owners = BTreeMap::new();
     for field in &f.fields {
-        if let Some(expected) = schema().fields.iter().find(|e| e.key == field.key)
+        if let Some(expected) = self::base().fields.iter().find(|e| e.key == field.key)
             && (field.kind != expected.kind
                 || field.min != expected.min
                 || field.max != expected.max
                 || field.step != expected.step)
         {
-            return Err(format!("invalid bounds {}", field.key));
+            return Err(format!("Неверные границы поля {}", field.key));
         }
         if field.options.len() > 64
             || field.presets.len() > 64
             || (field.kind != "enum" && !field.options.is_empty())
             || (field.kind != "color" && !field.presets.is_empty())
         {
-            return Err(format!("invalid options {}", field.key));
+            return Err(format!("Неверные варианты поля {}", field.key));
         }
         if field.key == "material"
             && field
@@ -283,15 +307,15 @@ pub fn parse(json: &str) -> Result<ThemeFile, String> {
                 .iter()
                 .any(|o| !validate("material", &Value::String(o.value.clone())))
         {
-            return Err("unknown material".into());
+            return Err("Неизвестный материал окна".into());
         }
         if !keys.insert(&field.key) || !field.valid(&field.default) {
-            return Err(format!("invalid field {}", field.key));
+            return Err(format!("Проверьте имя и значение поля {}", field.key));
         }
         let mut options = HashSet::new();
         for o in field.options.iter().chain(&field.presets) {
             if !options.insert(&o.value) || !field.valid(&Value::String(o.value.clone())) {
-                return Err(o.value.clone());
+                return Err(format!("Недопустимый вариант {}", o.value));
             }
             for (k, v) in &o.tokens {
                 if !validate(k, v)
@@ -299,14 +323,14 @@ pub fn parse(json: &str) -> Result<ThemeFile, String> {
                         .insert(k, &field.key)
                         .is_some_and(|old| old != &field.key)
                 {
-                    return Err(format!("bad override {k}"));
+                    return Err(format!("Недопустимое переопределение {k}"));
                 }
             }
         }
     }
-    for field in &schema().fields {
+    for field in &self::base().fields {
         if !keys.contains(&field.key) {
-            return Err(field.key.clone());
+            return Err(format!("Нет поля {}", field.key));
         }
     }
     resolve(&f, &ThemeSettings::new(), false)?;
@@ -315,6 +339,8 @@ pub fn parse(json: &str) -> Result<ThemeFile, String> {
 }
 #[derive(Clone, Debug)]
 pub struct ArcanixTheme {
+    family: &'static str,
+    pub assets: Arc<Assets>,
     file: Arc<ThemeFile>,
     tokens: Arc<Tokens>,
     icons: Arc<Vec<iced::widget::svg::Handle>>,
@@ -326,7 +352,7 @@ pub struct ArcanixTheme {
 impl Default for ArcanixTheme {
     fn default() -> Self {
         static T: OnceLock<ArcanixTheme> = OnceLock::new();
-        T.get_or_init(|| Self::from_file(schema().clone(), ThemeSettings::new()).unwrap())
+        T.get_or_init(|| Self::from_file(self::base().clone(), ThemeSettings::new()).unwrap())
             .clone()
     }
 }
@@ -340,25 +366,38 @@ impl ArcanixTheme {
     pub fn from_file(file: ThemeFile, s: ThemeSettings) -> Result<Self, String> {
         let (t, settings) = resolve(&file, &s, true)?;
         Ok(Self {
+            family: lookup(t.values["font.family"].as_str().unwrap_or_default())
+                .unwrap_or("Medeo Sans"),
             name: file.id.clone(),
+            assets: Default::default(),
             file: Arc::new(file),
             settings: Arc::new(settings),
-            icons: icons(t.values["icon.stroke"].as_f64().unwrap() as f32),
+            icons: icons(t.values["icon.stroke"].as_f64().unwrap() as f32, &[]),
             tokens: Arc::new(t),
             dwm: false,
             revision: 0,
         })
     }
+    pub fn reset_settings(&mut self) {
+        let dwm = self.dwm;
+        *self = Self::with_assets(
+            (*self.file).clone(),
+            self.assets.clone(),
+            Default::default(),
+        )
+        .expect("validated theme");
+        self.dwm = dwm;
+    }
     pub fn set(&mut self, k: &str, v: Value) -> Result<(), String> {
         if !self.settings.contains_key(k) {
-            return Err(k.into());
+            return Err(format!("Неверное значение {k}"));
         }
         let mut s = (*self.settings).clone();
         s.insert(k.into(), v);
         let (t, s) = resolve(&self.file, &s, true)?;
         let stroke = t.values["icon.stroke"].as_f64().unwrap() as f32;
         if stroke != self.n("icon.stroke") {
-            self.icons = icons(stroke);
+            self.icons = icons(stroke, &self.assets.overrides);
         }
         self.tokens = Arc::new(t);
         self.settings = Arc::new(s);
@@ -479,3 +518,26 @@ pub fn diagnostic_theme() -> ArcanixTheme {
 
 mod layer;
 pub use layer::layer;
+mod patch;
+pub use patch::*;
+mod files;
+pub use files::*;
+mod library;
+pub use library::*;
+impl ArcanixTheme {
+    pub fn light(&self) -> bool {
+        self.tokens.values["mode"] == "light"
+    }
+}
+pub fn over(t: Color, b: Color) -> Color {
+    let a = t.a + b.a * (1. - t.a);
+    if a == 0. {
+        return Color::TRANSPARENT;
+    }
+    let f = |x: f32, y: f32| (x * t.a + y * b.a * (1. - t.a)) / a;
+    Color::from_rgba(f(t.r, b.r), f(t.g, b.g), f(t.b, b.b), a)
+}
+mod fonts;
+pub use fonts::*;
+mod svg_check;
+pub use svg_check::*;

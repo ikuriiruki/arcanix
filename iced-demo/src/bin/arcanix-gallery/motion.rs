@@ -19,16 +19,21 @@ impl Gallery {
                 t,
                 "popup",
                 t.text("strong", "Открыть / закрыть"),
-                Primary,
+                Glow,
                 Some(Msg::Popup),
             ));
-        let a = self.popup.value(Instant::now());
+        let a = self.popup.value(self.clock);
         if a > 0. {
-            c = c.push(Space::new().height(if reduced() || self.popup.to == 0. {
+            // The slide lives in top padding, not in a spacer: iced's column drops
+            // the spacing around a zero-height child, so a spacer shrinking to 0
+            // made the card leap 12 px on the last frame. Whole physical pixels keep
+            // the card and its pixel-snapped text moving together.
+            let px = self.debug.scale.max(1.);
+            let shift = if reduced() || self.popup.to == 0. {
                 0.
             } else {
-                (1. - a) * t.n("motion.shift")
-            }));
+                ((1. - a) * t.n("motion.shift") * px).round() / px
+            };
             let mut pop = iced::widget::column![].spacing(10);
             for label in ["Таймер", "Погода", "Календарь"] {
                 pop = pop.push(
@@ -37,9 +42,13 @@ impl Gallery {
                 )
             }
             c = c.push(
-                container(pop)
-                    .padding(16)
-                    .class(Tile(t.c("surface.card").scale_alpha(a))),
+                container(backdrop_alpha(
+                    t,
+                    "card",
+                    container(pop).padding(16).class(Fade(a)).into(),
+                    a,
+                ))
+                .padding(iced::Padding::ZERO.top(shift)),
             )
         }
         c.into()
