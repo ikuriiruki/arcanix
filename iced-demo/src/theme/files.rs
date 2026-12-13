@@ -1,3 +1,4 @@
+use super::{DiagKind, Diagnostic};
 use std::{
     fs::File,
     io::Read,
@@ -17,23 +18,33 @@ pub struct Sourced<T> {
 #[derive(Default)]
 pub struct Budget {
     used: u64,
+    limit: Option<u64>,
     package: bool,
     root: Option<(PathBuf, PathBuf)>,
     copy: Option<std::collections::BTreeMap<String, Vec<u8>>>,
 }
 impl Budget {
-    pub(super) fn bind(&mut self, p: &Path) -> Result<(), String> {
+    pub(super) fn capturing_files(&self) -> bool {
+        self.copy.is_some()
+    }
+    pub fn limited(limit: u64) -> Self {
+        Self {
+            limit: Some(limit),
+            ..Default::default()
+        }
+    }
+    pub(super) fn bind(&mut self, p: &Path) -> Result<(), Diagnostic> {
         if let Some((source, _)) = &self.root {
             return if source == p {
                 Ok(())
             } else {
-                Err("Изменилась папка темы".into())
+                Err(Diagnostic::new(DiagKind::FolderChanged))
             };
         }
         super::plain(p)?;
         let root = p
             .canonicalize()
-            .map_err(|e| format!("Не удалось прочитать папку темы ({e})"))?;
+            .map_err(|e| Diagnostic::new(DiagKind::FolderRead).detail(e))?;
         super::plain(p)?;
         self.root = Some((p.to_owned(), root));
         Ok(())
@@ -46,12 +57,13 @@ impl Budget {
             ..Self::capturing()
         }
     }
-    pub(super) fn check_folder(&self, folder: &Path) -> Result<u64, String> {
+    pub(super) fn check_folder(&self, folder: &Path) -> Result<u64, Diagnostic> {
         measure(folder, self.package)
     }
     pub fn capturing() -> Self {
         Self {
             used: 0,
+            limit: None,
             package: false,
             root: None,
             copy: Some(Default::default()),
@@ -98,9 +110,9 @@ fn final_path(f: &File) -> std::io::Result<PathBuf> {
 }
 #[cfg(not(any(windows, target_os = "linux")))]
 fn final_path(_: &File) -> std::io::Result<PathBuf> {
-    Err(std::io::Error::other(
-        "Темы поддерживаются только в Windows и Linux",
-    ))
+    Err(std::io::Error::other(Diagnostic::new(
+        DiagKind::UnsupportedPlatform,
+    )))
 }
 #[cfg(unix)]
 fn single_link(f: &File) -> std::io::Result<bool> {
@@ -137,7 +149,7 @@ pub fn read_bounded(
     rel: &str,
     limit: u64,
     b: &mut Budget,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Diagnostic> {
     (|| -> std::io::Result<_> {
         if !relative(rel)
             || b.package
@@ -146,19 +158,24 @@ pub fn read_bounded(
                     .next()
                     .is_some_and(|s| s.eq_ignore_ascii_case("parents"))
         {
-            return Err(std::io::Error::other("Недопустимый путь"));
+            return Err(std::io::Error::other(Diagnostic::new(DiagKind::FileEscape)));
         }
         if folder.as_os_str().is_empty() {
-            return Err(std::io::Error::other("Сначала сохраните тему"));
+            return Err(std::io::Error::other(Diagnostic::new(DiagKind::SaveFirst)));
         }
         b.bind(folder).map_err(std::io::Error::other)?;
         if let Some(data) = b.copy.as_ref().and_then(|files| files.get(rel)) {
             if data.len() as u64 > limit {
-                return Err(std::io::Error::other("Файл превышает допустимый размер"));
+                return Err(std::io::Error::other(Diagnostic::new(DiagKind::FileTooBig)));
             }
             return Ok(data.clone());
         }
         let root = &b.root.as_ref().unwrap().1;
+        let mut component = root.clone();
+        for part in rel.split(['/', '\\']) {
+            component.push(part);
+            super::plain(&component).map_err(std::io::Error::other)?;
+        }
         let mut opts = File::options();
         opts.read(true);
         #[cfg(target_os = "linux")]
@@ -168,15 +185,13 @@ pub fn read_bounded(
         }
         let f = opts.open(root.join(rel))?;
         if !f.metadata()?.is_file() || !single_link(&f)? || !final_path(&f)?.starts_with(root) {
-            return Err(std::io::Error::other(
-                "Нужен обычный файл внутри папки темы без жёстких ссылок",
-            ));
+            return Err(std::io::Error::other(Diagnostic::new(DiagKind::FileUnsafe)));
         }
-        let max = limit.min(TOTAL_LIMIT - b.used);
+        let max = limit.min(b.limit.unwrap_or(TOTAL_LIMIT) - b.used);
         let mut data = vec![];
         f.take(max + 1).read_to_end(&mut data)?;
         if data.len() as u64 > max {
-            return Err(std::io::Error::other("Файл превышает допустимый размер"));
+            return Err(std::io::Error::other(Diagnostic::new(DiagKind::FileTooBig)));
         }
         b.used += data.len() as u64;
         if let Some(files) = &mut b.copy {
@@ -184,20 +199,28 @@ pub fn read_bounded(
         }
         Ok(data)
     })()
-    .map_err(|e| format!("Не удалось открыть {rel} ({e})"))
+    .map_err(|e| {
+        if let Some(d) = e.get_ref().and_then(|v| v.downcast_ref::<Diagnostic>()) {
+            d.clone().context(rel)
+        } else {
+            Diagnostic::new(DiagKind::FileOpen)
+                .arg("rel", rel)
+                .detail(e)
+        }
+    })
 }
-pub fn folder_budget(root: &Path) -> Result<u64, String> {
+pub fn folder_budget(root: &Path) -> Result<u64, Diagnostic> {
     measure(root, false)
 }
-fn measure(root: &Path, package: bool) -> Result<u64, String> {
+fn measure(root: &Path, package: bool) -> Result<u64, Diagnostic> {
     let mut pending = vec![root.to_owned()];
     let mut left = TOTAL_LIMIT;
     while let Some(dir) = pending.pop() {
         for item in
-            std::fs::read_dir(&dir).map_err(|e| format!("Не удалось прочитать папку темы ({e})"))?
+            std::fs::read_dir(&dir).map_err(|e| Diagnostic::new(DiagKind::FolderRead).detail(e))?
         {
             let path = item
-                .map_err(|e| format!("Не удалось прочитать папку темы ({e})"))?
+                .map_err(|e| Diagnostic::new(DiagKind::FolderRead).detail(e))?
                 .path();
             if package && dir == root && path.file_name() == Some("parents".as_ref()) {
                 continue;
@@ -207,13 +230,13 @@ fn measure(root: &Path, package: bool) -> Result<u64, String> {
             }
             let meta = path
                 .symlink_metadata()
-                .map_err(|e| format!("Не удалось прочитать папку темы ({e})"))?;
+                .map_err(|e| Diagnostic::new(DiagKind::FolderRead).detail(e))?;
             if meta.is_dir() {
                 pending.push(path)
             } else {
                 left = left
                     .checked_sub(meta.len())
-                    .ok_or("Размер темы превышает 32 МБ")?
+                    .ok_or(Diagnostic::new(DiagKind::BudgetExceeded))?
             }
         }
     }

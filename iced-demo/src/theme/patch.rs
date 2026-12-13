@@ -5,6 +5,9 @@ use super::*;
 pub struct FieldPatch {
     pub key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "labelId")]
+    pub label_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<Value>,
@@ -17,6 +20,9 @@ pub struct FieldPatch {
 #[serde(deny_unknown_fields)]
 pub struct OptionPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "labelId")]
+    pub label_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens: Option<ThemeSettings>,
@@ -24,6 +30,8 @@ pub struct OptionPatch {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThemePatch {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub strings: BTreeMap<String, Vec<String>>,
     pub format_version: u32,
     pub id: String,
     pub name: String,
@@ -71,7 +79,7 @@ pub enum Fit {
 } // → iced::ContentFit::Cover / Contain
 
 pub const BUILTIN: [&str; 2] = ["arcanix", "arcanix-light"];
-pub fn valid_id(id: &str) -> Result<(), String> {
+pub fn valid_id(id: &str) -> Result<(), Diagnostic> {
     if !(1..=48).contains(&id.len())
         || !id
             .bytes()
@@ -83,7 +91,7 @@ pub fn valid_id(id: &str) -> Result<(), String> {
             [b'c', b'o', b'm', b'1'..=b'9'] | [b'l', b'p', b't', b'1'..=b'9']
         )
     {
-        Err(format!("Недопустимый идентификатор темы {id}"))
+        Err(Diagnostic::new(DiagKind::ThemeInvalidId).arg("id", &id))
     } else {
         Ok(())
     }
@@ -110,11 +118,11 @@ impl Field {
         (self.min, self.max, self.step)
     }
 }
-pub fn free(f: &ThemeFile, k: &str) -> Result<(), String> {
+pub fn free(f: &ThemeFile, k: &str) -> Result<(), Diagnostic> {
     let v = f
         .tokens
         .get(k)
-        .ok_or_else(|| format!("Неизвестный токен {k}"))?;
+        .ok_or_else(|| Diagnostic::new(DiagKind::TokenUnknown).arg("k", &k))?;
     if let Some(owner) = v.get("setting").and_then(Value::as_str).or_else(|| {
         f.fields
             .iter()
@@ -126,26 +134,25 @@ pub fn free(f: &ThemeFile, k: &str) -> Result<(), String> {
             })
             .map(|x| x.key.as_str())
     }) {
-        return Err(format!("change it through field {owner}"));
+        return Err(Diagnostic::new(DiagKind::TokenNotFree).arg("owner", &owner));
     }
     Ok(())
 }
-pub fn merge(parent: &ThemeFile, p: &ThemePatch) -> Result<ThemeFile, String> {
+pub fn merge(parent: &ThemeFile, p: &ThemePatch) -> Result<ThemeFile, Diagnostic> {
     valid_id(&p.id)?;
     merge_checked(parent, p)
 }
-pub(super) fn merge_checked(parent: &ThemeFile, p: &ThemePatch) -> Result<ThemeFile, String> {
+pub(super) fn merge_checked(parent: &ThemeFile, p: &ThemePatch) -> Result<ThemeFile, Diagnostic> {
     if p.format_version != 2 {
-        return Err("Поддерживается только версия 2 формата темы".into());
+        return Err(Diagnostic::new(DiagKind::ThemeVersion));
     }
     if p.name.trim().is_empty() {
-        return Err("Введите название темы".into());
+        return Err(Diagnostic::new(DiagKind::ThemeName));
     }
     if p.extends != parent.id {
-        return Err(format!(
-            "Не удалось загрузить родителя {} для темы {}",
-            p.extends, p.id
-        ));
+        return Err(Diagnostic::new(DiagKind::ParentMismatch)
+            .arg("first", &p.extends)
+            .arg("second", &p.id));
     }
     let mut f = parent.clone();
     f.id = p.id.clone();
@@ -153,20 +160,23 @@ pub(super) fn merge_checked(parent: &ThemeFile, p: &ThemePatch) -> Result<ThemeF
     for (k, v) in &p.tokens {
         free(parent, k)?;
         if v.is_object() {
-            return Err(format!("Укажите простое значение для {k}"));
+            return Err(Diagnostic::new(DiagKind::SimpleValue).arg("k", &k));
         }
         f.tokens.insert(k.clone(), v.clone());
     }
     let mut seen = HashSet::new();
     for a in &p.fields {
         if !seen.insert(&a.key) {
-            return Err(format!("Поле {} указано дважды", a.key));
+            return Err(Diagnostic::new(DiagKind::DuplicateField).arg("first", &a.key));
         }
         let x = f
             .fields
             .iter_mut()
             .find(|x| x.key == a.key)
-            .ok_or_else(|| format!("Нет поля {}", a.key))?;
+            .ok_or_else(|| Diagnostic::new(DiagKind::MissingField).arg("first", &a.key))?;
+        if a.label.is_some() || a.label_id.is_some() {
+            x.label_id = a.label_id.clone();
+        }
         if let Some(l) = &a.label {
             x.label = l.clone()
         }
@@ -187,7 +197,14 @@ pub(super) fn merge_checked(parent: &ThemeFile, p: &ThemePatch) -> Result<ThemeF
                 .options
                 .iter_mut()
                 .find(|o| o.value == *k)
-                .ok_or_else(|| format!("В поле {} нет варианта {k}", a.key))?;
+                .ok_or_else(|| {
+                    Diagnostic::new(DiagKind::MissingOption)
+                        .arg("first", &a.key)
+                        .arg("k", &k)
+                })?;
+            if b.label.is_some() || b.label_id.is_some() {
+                o.label_id = b.label_id.clone();
+            }
             if let Some(l) = &b.label {
                 o.label = l.clone()
             }
@@ -200,7 +217,7 @@ pub(super) fn merge_checked(parent: &ThemeFile, p: &ThemePatch) -> Result<ThemeF
             .chain(&x.presets)
             .any(|o| o.tokens.keys().any(|k| !owned.contains(k)))
         {
-            return Err(format!("Поле {} меняет чужие токены", a.key));
+            return Err(Diagnostic::new(DiagKind::ForeignToken).arg("first", &a.key));
         }
     }
     for x in &p.define {
@@ -212,7 +229,7 @@ pub(super) fn merge_checked(parent: &ThemeFile, p: &ThemePatch) -> Result<ThemeF
         {
             free(parent, k)?;
             if p.tokens.contains_key(k) {
-                return Err(format!("Токен {k} уже задан отдельно"));
+                return Err(Diagnostic::new(DiagKind::DuplicateToken).arg("k", &k));
             }
         }
         f.fields.push(x.clone())
@@ -220,7 +237,7 @@ pub(super) fn merge_checked(parent: &ThemeFile, p: &ThemePatch) -> Result<ThemeF
     check(f)
 }
 impl Background {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), Diagnostic> {
         if match self {
             Self::Solid { color } => hex(color).is_some(),
             Self::Washes { base, layers } => {
@@ -234,20 +251,20 @@ impl Background {
                 return if path.starts_with("images/") && relative(path) {
                     Ok(())
                 } else {
-                    Err(format!("Поместите изображение {path} в папку images/ темы"))
+                    Err(Diagnostic::new(DiagKind::ImageFolder).arg("path", &path))
                 };
             }
         } {
             Ok(())
         } else {
-            Err("Проверьте запись цвета и число слоёв фона (не более шести)".into())
+            Err(Diagnostic::new(DiagKind::Background))
         }
     }
     pub fn load(
         &self,
         folder: &std::path::Path,
         b: &mut Budget,
-    ) -> Result<Option<iced::widget::image::Handle>, String> {
+    ) -> Result<Option<iced::widget::image::Handle>, Diagnostic> {
         self.validate()?;
         let Self::Image { path, .. } = self else {
             return Ok(None);
@@ -255,17 +272,23 @@ impl Background {
         let data = read_bounded(folder, path, IMAGE_LIMIT, b)?;
         let mut reader = image::ImageReader::new(std::io::Cursor::new(&data))
             .with_guessed_format()
-            .map_err(|e| format!("Не удалось определить формат файла {path} ({e})"))?;
+            .map_err(|e| {
+                Diagnostic::new(DiagKind::ImageFormat)
+                    .arg("path", &path)
+                    .detail(e)
+            })?;
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(IMAGE_SIDE);
         limits.max_image_height = Some(IMAGE_SIDE);
         limits.max_alloc = Some(128 << 20);
         reader.limits(limits);
-        let (w, h) = reader
-            .into_dimensions()
-            .map_err(|e| format!("Не удалось прочитать изображение {path} ({e})"))?;
+        let (w, h) = reader.into_dimensions().map_err(|e| {
+            Diagnostic::new(DiagKind::ImageRead)
+                .arg("path", &path)
+                .detail(e)
+        })?;
         if w > IMAGE_SIDE || h > IMAGE_SIDE {
-            return Err(format!("Размер {path} превышает 4096 пикселей"));
+            return Err(Diagnostic::new(DiagKind::ImageTooLarge).arg("path", &path));
         }
         Ok(Some(iced::widget::image::Handle::from_bytes(data)))
     }

@@ -1,7 +1,10 @@
 use super::{controls::level, *};
 impl Gallery {
     pub(super) fn examples<'a>(&'a self, t: &'a ArcanixTheme) -> El<'a> {
-        let sub = |s: &'static str| t.text("body", s).class(Some(t.c("text.secondary")));
+        let sub = |s: &str| {
+            t.text("body", s.to_owned())
+                .class(Some(t.c("text.secondary")))
+        };
         let tile = |bg: &str, fg: &str, s: &'static str| {
             container(t.text("strong", s).class(Some(t.c(fg))))
                 .center_x(24)
@@ -15,9 +18,10 @@ impl Gallery {
                     .height(20)
                     .class(Tile(t.c("accent"))),
                 t.text("title", "Arcanix"),
-                sub("· Лимиты агентов"),
+                sub("·"),
+                sub(&self.tr("examples-header")),
                 Space::new().width(Fill),
-                sub("4 мин назад"),
+                sub(&self.i18n.ago(std::time::Duration::from_secs(240))),
                 t.icon(Icon::Refresh, 14., t.c("text.secondary"))
             ]
             .align_y(Center)
@@ -29,7 +33,7 @@ impl Gallery {
                 tile("example.logo0.bg", "example.logo0.fg", "C"),
                 "Codex",
                 " · Plus",
-                "45m",
+                self.i18n.duration(std::time::Duration::from_secs(45 * 60)),
                 "neutral",
                 0.,
             ),
@@ -37,7 +41,7 @@ impl Gallery {
                 tile("example.logo1.bg", "example.logo1.fg", "✳"),
                 "Claude",
                 " · Pro",
-                "5h 35m",
+                self.i18n.duration(std::time::Duration::from_secs(335 * 60)),
                 "critical",
                 10.,
             ),
@@ -45,7 +49,8 @@ impl Gallery {
                 tile("example.logo2.bg", "example.logo2.fg", "A"),
                 "Antigravity",
                 "",
-                "19h 38m",
+                self.i18n
+                    .duration(std::time::Duration::from_secs(1178 * 60)),
                 "ok",
                 98.,
             ),
@@ -53,7 +58,8 @@ impl Gallery {
                 tile("example.logo3.bg", "example.logo3.fg", "⌘"),
                 "Copilot",
                 " · Free",
-                "19d 8h",
+                self.i18n
+                    .duration(std::time::Duration::from_secs(27840 * 60)),
                 "neutral",
                 100.,
             ),
@@ -69,14 +75,15 @@ impl Gallery {
                         .class(Some(t.c("text.secondary")))
                         .wrapping(iced::widget::text::Wrapping::Word)
                         .align_x(iced::alignment::Horizontal::Right)
-                        .width(56),
+                        .width(TIME_WIDTH),
                     container(
                         progress_bar(0.0..=100., v)
                             .class(level(k))
                             .girth(t.n("size.bar"))
                     )
                     .width(56),
-                    container(t.text("strong", format!("{v}%"))).align_right(40),
+                    container(t.text("strong", self.i18n.number("format-percent", v as f64, 0)))
+                        .align_right(40),
                     t.icon(Icon::ChevronRight, 14., t.c("text.secondary"))
                 ]
                 .align_y(Center)
@@ -85,13 +92,23 @@ impl Gallery {
                 Some(Msg::Noop),
             ))
         }
-        let limit = |head: &'static str, tail: &'static str, k: &'static str, v: f32| {
+        let limit = |head: String, minutes: u64, k: &'static str, v: f32| {
             iced::widget::column![
                 row![
                     t.text("strong", head),
-                    sub(tail),
+                    sub("·"),
+                    sub(&self.i18n.t(
+                        "examples-reset",
+                        &[(
+                            "time",
+                            Arg::S(
+                                self.i18n
+                                    .until(std::time::Duration::from_secs(minutes * 60))
+                            )
+                        )]
+                    )),
                     Space::new().width(Fill),
-                    t.text("strong", format!("{v}%"))
+                    t.text("strong", self.i18n.number("format-percent", v as f64, 0))
                 ],
                 progress_bar(0.0..=100., v)
                     .class(level(k))
@@ -99,6 +116,7 @@ impl Gallery {
             ]
             .spacing(8)
         };
+        let labels = self.i18n.with_theme(&t.assets);
         let material = &t.field("material").options;
         let picked = material
             .iter()
@@ -114,10 +132,15 @@ impl Gallery {
                         row![
                             t.text("title", "Claude"),
                             Space::new().width(Fill),
-                            sub("Остаток ⇅")
+                            sub(&self.tr("examples-remaining"))
                         ],
-                        limit("5h", " · сброс через 25 мин", "ok", 77.),
-                        limit("Неделя", " · сброс через 5ч 35м", "critical", 10.)
+                        limit(
+                            self.i18n.duration(std::time::Duration::from_secs(18000)),
+                            25,
+                            "ok",
+                            77.
+                        ),
+                        limit(self.tr("examples-week"), 335, "critical", 10.)
                     ]
                     .spacing(14),
                 )
@@ -126,22 +149,25 @@ impl Gallery {
                 .into(),
             ))
             .push(Space::new().height(6))
-            .push(sub("Материал окна"))
+            .push(sub(&self.tr("example-window-material")))
             .push(segments(
                 t,
                 "ex-material",
-                material.iter().map(|o| o.label.clone()).collect(),
+                material
+                    .iter()
+                    .map(|o| labels.label(o.label_id.as_deref(), &o.label))
+                    .collect(),
                 picked,
                 move |n| Msg::Set("material".into(), json!(material[n].value)),
             ))
             .push(
                 row![
-                    t.text("body", "Затемнение"),
+                    t.text("body", self.tr("example-dimming")),
                     container(slider(t, "ex-dim", 0., 95., dim, 1., |x| {
                         Msg::Set("darkening".into(), json!(x))
                     }))
                     .width(Fill),
-                    t.text("strong", format!("{dim:.0}%"))
+                    t.text("strong", self.i18n.number("format-percent", dim as f64, 0))
                         .class(Some(t.c("accent")))
                 ]
                 .align_y(Center)
@@ -153,14 +179,14 @@ impl Gallery {
                     press(
                         t,
                         "ex-reset",
-                        t.text("strong", "Сбросить"),
+                        t.text("strong", self.tr("example-reset")),
                         Secondary,
                         Some(Msg::Reset)
                     ),
                     press(
                         t,
                         "ex-apply",
-                        t.text("strong", "Применить"),
+                        t.text("strong", self.tr("example-apply")),
                         Glow,
                         Some(Msg::Noop)
                     )
@@ -177,8 +203,8 @@ impl Gallery {
             stage,
             press(
                 t,
-                "show",
-                t.text("strong", "Показать диалог"),
+                "show", // i18n-ignore: Internal identifier or build setting.
+                t.text("strong", self.tr("example-show-dialog")),
                 Secondary,
                 Some(Msg::Dialog)
             ),
@@ -191,20 +217,39 @@ impl Gallery {
         let t = self.theme.dialog_theme();
         let danger = t.c("level.critical");
         let card = iced::widget::column![
-            t.icon(Icon::Warning,32.,danger),
-            t.text("title","Плагин получит доступ к вашему компьютеру").class(Some(danger)),
-            t.text("caption","Пример · 1.0 · Процесс · Автор не подтверждён · Без проверки"),
-            t.text("strong","Мы не можем контролировать, что плагин будет делать на вашем компьютере.").wrapping(iced::widget::text::Wrapping::Word),
-            t.text("body","Он работает с правами вашей учётной записи и может без дополнительного подтверждения читать, изменять и удалять доступные вам файлы, отправлять данные через интернет, скачивать файлы и запускать программы.").wrapping(iced::widget::text::Wrapping::Word),
-            t.text("strong","В плагине может быть вирус."),
-            t.text("body","Устанавливайте его, только если доверяете автору."),
-            checkbox(&t,"agree","Я понимаю риск и хочу продолжить",agreed,Msg::Agree),
-            row![press(&t,"cancel",t.text("strong","Отмена"),Secondary,Some(Msg::Cancel)),
-            press(&t,"confirm",t.text("strong","Установить на свой риск"),Primary,agreed.then_some(Msg::Confirm))].spacing(12)].spacing(16);
+            t.icon(Icon::Warning, 32., danger),
+            t.text("title", self.tr("dialog-title")).class(Some(danger)),
+            t.text("caption", self.tr("dialog-metadata")),
+            t.text("strong", self.tr("dialog-warning"))
+                .wrapping(iced::widget::text::Wrapping::Word),
+            t.text("body", self.tr("dialog-permissions"))
+                .wrapping(iced::widget::text::Wrapping::Word),
+            t.text("strong", self.tr("dialog-virus")),
+            t.text("body", self.tr("dialog-trust")),
+            checkbox(&t, "agree", self.tr("dialog-consent"), agreed, Msg::Agree), // i18n-ignore: Internal identifier or build setting.
+            row![
+                press(
+                    &t,
+                    "cancel", // i18n-ignore: Internal identifier or build setting.
+                    t.text("strong", self.tr("dialog-cancel")),
+                    Secondary,
+                    Some(Msg::Cancel)
+                ),
+                press(
+                    &t,
+                    "confirm", // i18n-ignore: Internal identifier or build setting.
+                    t.text("strong", self.tr("dialog-install")),
+                    Primary,
+                    agreed.then_some(Msg::Confirm)
+                )
+            ]
+            .spacing(12)
+        ]
+        .spacing(16);
         container(
             container(card)
-                .width(550)
-                .padding(26)
+                .width(DIALOG_WIDTH)
+                .padding(DIALOG_PAD)
                 .class(Surface::Dialog),
         )
         .center(Fill)

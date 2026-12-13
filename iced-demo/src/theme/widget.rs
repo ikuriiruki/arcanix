@@ -137,14 +137,17 @@ pub fn toggle<'a, M: Clone + 'a>(t: &ArcanixTheme, id: &str, on: bool, msg: M) -
 pub fn checkbox<'a, M: Clone + 'static>(
     t: &ArcanixTheme,
     id: &str,
-    label: &'a str,
+    label: impl Into<String>,
     on: bool,
     msg: M,
 ) -> El<'a, M> {
     let d = t.n("controls.check");
-    let child = row![Space::new().width(d).height(d), t.text("body", label)]
-        .spacing(8)
-        .align_y(iced::Center);
+    let child = row![
+        Space::new().width(d).height(d),
+        t.text("body", label.into())
+    ]
+    .spacing(8)
+    .align_y(iced::Center);
     control(
         t,
         id,
@@ -153,6 +156,35 @@ pub fn checkbox<'a, M: Clone + 'static>(
         Kind::Check(on),
         Some(Box::new(move |_| msg.clone())),
     )
+}
+pub const OPTIONS_PER_ROW: usize = 3;
+pub fn option_rows<'a, M: 'a>(
+    t: &ArcanixTheme,
+    id: String,
+    labels: Vec<String>,
+    selected: usize,
+    f: impl Fn(usize) -> M + 'a,
+) -> El<'a, M> {
+    if labels.len() <= OPTIONS_PER_ROW {
+        return segments(t, id, labels, selected, f);
+    }
+    let f = std::rc::Rc::new(f);
+    let mut rows = iced::widget::Column::new().spacing(4);
+    for (index, chunk) in labels.chunks(OPTIONS_PER_ROW).enumerate() {
+        let start = index * OPTIONS_PER_ROW;
+        let f = f.clone();
+        rows = rows.push(segments(
+            t,
+            format!("{id}-{index}"),
+            chunk.to_vec(),
+            selected
+                .checked_sub(start)
+                .unwrap_or(chunk.len())
+                .min(chunk.len()),
+            move |n| f(start + n),
+        ));
+    }
+    rows.into()
 }
 pub fn segments<'a, M: 'a>(
     t: &ArcanixTheme,
@@ -550,7 +582,7 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for Control<'_, M> {
                     d,
                 )
             }
-            Kind::Segments(n, _) => {
+            Kind::Segments(n, selected) => {
                 let w = b.width / n as f32;
                 let pill = Rectangle {
                     x: b.x + pos * w,
@@ -559,6 +591,10 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for Control<'_, M> {
                 };
                 let rad = th.n("radius.button").min(b.height / 2.);
                 quad(r, b, th.c("controls.segment_track"), rad);
+                if selected >= n {
+                    child(r, th.c("text.secondary"));
+                    return;
+                }
                 quad(r, pill, a, rad);
                 // iced clips text to rectangles. During travel, use complementary
                 // horizontal strips at the rounded ends of the moving pill.

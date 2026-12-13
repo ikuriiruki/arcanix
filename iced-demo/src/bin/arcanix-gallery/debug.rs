@@ -155,9 +155,15 @@ impl Gallery {
         let m = d.meter;
         let info = d.info.as_ref();
         let get = |f: fn(&iced::system::Information) -> String| info.map_or("…".into(), f);
-        let yes = |b: bool| if b { "да" } else { "нет" }.to_string();
-        let mb = |b: u64| format!("{:.1} МБ", b as f64 / 1_048_576.);
-        let card = |title: &'static str, rows: Vec<(&'static str, String)>| {
+        let yes = |b: bool| {
+            if b {
+                self.tr("debug-yes")
+            } else {
+                self.tr("debug-no")
+            }
+        };
+        let mb = |b: u64| self.i18n.number("debug-mb", b as f64 / 1_048_576., 1);
+        let card = |title: String, rows: Vec<(String, String)>| {
             let mut c = column![t.text("title", title)].spacing(8);
             for (k, v) in rows {
                 c = c.push(row![t.text("body", k).width(220), t.text("value", v)].spacing(12));
@@ -170,22 +176,18 @@ impl Gallery {
         };
         column![
             iced::Element::new(Meter),
-            t.text(
-                "caption",
-                "Считаются кадры, которые окно рисует само. В покое это один в секунду: \
-                 сводка рисуется в том же кадре, что её считает"
-            ),
+            t.text("caption", self.tr("debug-description")),
             row![
                 toggle(t, "stress", d.stress, Msg::Stress),
-                t.text("body", "Нагрузочный тест: перерисовывать каждый кадр")
+                t.text("body", self.tr("debug-stress-test-redraw-every-frame"))
             ]
             .spacing(12)
             .align_y(Center),
             card(
-                "Отрисовка",
+                self.tr("debug-rendering"),
                 vec![
                     (
-                        "Сборка рендера",
+                        self.tr("debug-renderer-build"),
                         if cfg!(feature = "gpu") {
                             "GPU · wgpu"
                         } else {
@@ -193,51 +195,67 @@ impl Gallery {
                         }
                         .into()
                     ),
-                    ("Графический API", get(|i| i.graphics_backend.clone())),
-                    ("Видеоадаптер", get(|i| i.graphics_adapter.clone())),
-                    ("Кадров в секунду", m.fps.to_string()),
                     (
-                        "Между кадрами",
-                        format!("{:.1} мс, худшее {:.1} мс", m.mean, m.worst)
+                        self.tr("debug-graphics-api"),
+                        get(|i| i.graphics_backend.clone())
+                    ),
+                    (self.tr("debug-gpu"), get(|i| i.graphics_adapter.clone())),
+                    (self.tr("debug-frames-per-second"), m.fps.to_string()),
+                    (
+                        self.tr("debug-frame-interval"),
+                        self.i18n.t(
+                            "debug-gaps",
+                            &[
+                                ("mean", Arg::S(self.i18n.n(m.mean as f64, 1))),
+                                ("worst", Arg::S(self.i18n.n(m.worst as f64, 1)))
+                            ]
+                        )
                     ),
                     (
-                        "WGPU_BACKEND",
+                        "WGPU_BACKEND".into(),
                         std::env::var("WGPU_BACKEND").unwrap_or("—".into())
                     ),
                 ]
             ),
             card(
-                "Окно",
+                self.tr("debug-window"),
                 vec![
                     (
-                        "Размер",
+                        self.tr("debug-size"),
                         format!("{:.0} × {:.0}", d.size.width, d.size.height)
                     ),
-                    ("Масштаб", format!("{:.2}", d.scale)),
-                    ("Стекло DWM", yes(t.glass())),
+                    (self.tr("debug-scale"), self.i18n.n(d.scale as f64, 2)),
+                    (self.tr("debug-dwm-glass"), yes(t.glass())),
                     (
-                        "Материал",
+                        self.tr("debug-material"),
                         t.value("material").as_str().unwrap_or("").into()
                     ),
                 ]
             ),
             card(
-                "Тема",
+                self.tr("debug-theme"),
                 vec![
-                    ("Ревизия", iced::theme::Base::name(t).to_string()),
                     (
-                        "Начертание",
+                        self.tr("debug-revision"),
+                        iced::theme::Base::name(t).to_string()
+                    ),
+                    (
+                        self.tr("debug-font-weight"),
                         t.value("font.weights").as_str().unwrap_or("").into()
                     ),
-                    ("Скорость анимаций", format!("{:.1}×", t.n("motion.speed"))),
-                    ("Уменьшение движения", yes(reduced())),
+                    (
+                        self.tr("debug-animation-speed"),
+                        self.i18n
+                            .number("format-factor", t.n("motion.speed") as f64, 1)
+                    ),
+                    (self.tr("debug-reduced-motion"), yes(reduced())),
                 ]
             ),
             card(
-                "Система",
+                self.tr("debug-system"),
                 vec![
                     (
-                        "ОС",
+                        self.tr("debug-os"),
                         get(|i| format!(
                             "{} {}",
                             i.system_name.clone().unwrap_or_default(),
@@ -245,20 +263,33 @@ impl Gallery {
                         ))
                     ),
                     (
-                        "Процессор",
-                        get(|i| format!("{} · {} ядер", i.cpu_brand, i.cpu_cores.unwrap_or(0)))
+                        self.tr("debug-cpu"),
+                        info.map_or("…".into(), |i| {
+                            let n = i.cpu_cores.unwrap_or(0) as f64;
+                            self.i18n.t(
+                                "debug-cores",
+                                &[
+                                    ("cpu", Arg::S(i.cpu_brand.clone())),
+                                    ("n", Arg::N(n)),
+                                    ("display", Arg::S(self.i18n.n(n, 0))),
+                                ],
+                            )
+                        })
                     ),
                     (
-                        "Память (как в диспетчере)",
+                        self.tr("debug-memory-task-manager"),
                         m.memory.map_or("…".into(), |(p, _)| mb(p))
                     ),
-                    ("Рабочий набор", m.memory.map_or("…".into(), |(_, w)| mb(w))),
                     (
-                        "Сборка",
+                        self.tr("debug-working-set"),
+                        m.memory.map_or("…".into(), |(_, w)| mb(w))
+                    ),
+                    (
+                        self.tr("debug-build"),
                         if cfg!(debug_assertions) {
-                            "debug"
+                            "debug" // i18n-ignore: Internal identifier or build setting.
                         } else {
-                            "release"
+                            "release" // i18n-ignore: Internal identifier or build setting.
                         }
                         .into()
                     ),

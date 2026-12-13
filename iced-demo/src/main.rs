@@ -3,6 +3,7 @@ use iced::{
     Color, Element, Fill, Point, Rectangle, Renderer, Theme, alignment, border, mouse,
     widget::{button, canvas, checkbox, column, container, row, slider, space, text, text_input},
 };
+use orbit_settings::theme::{DiagKind, Diagnostic};
 use serde::{Deserialize, Serialize};
 use std::{
     f32::consts::{FRAC_PI_2, TAU},
@@ -10,7 +11,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-type Result<T> = std::result::Result<T, String>;
+type Result<T> = std::result::Result<T, Diagnostic>;
 const DEFAULTS: &str = include_str!("../settings.json");
 const MUTED: Color = Color::from_rgb8(175, 184, 199);
 
@@ -43,18 +44,18 @@ struct Settings {
 impl Settings {
     fn validate(&self) -> Result<()> {
         if self.name.trim().is_empty() || self.name.chars().count() > 26 {
-            return Err("Введите название от 1 до 26 символов".into());
+            return Err(Diagnostic::new(DiagKind::MenuName));
         }
         if !(3..=12).contains(&self.sectors) || !(96..=160).contains(&self.radius) || self.gap > 12
         {
-            return Err("Допустимо 3–12 секторов, радиус 96–160, зазор 0–12".into());
+            return Err(Diagnostic::new(DiagKind::MenuRange));
         }
         Ok(())
     }
     fn parse(bytes: &[u8]) -> Result<Self> {
         let cfg: Self =
             serde_json::from_slice(bytes.strip_prefix(&[239, 187, 191]).unwrap_or(bytes))
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| Diagnostic::new(DiagKind::Settings).detail(e))?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -63,33 +64,36 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(b) => Ok(Some(b)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(Diagnostic::new(DiagKind::ReadSettings).detail(e)),
     }
 }
 fn save(path: &Path, original: Option<&[u8]>, cfg: &Settings) -> Result<Vec<u8>> {
     cfg.validate()?;
-    let mut data = serde_json::to_vec_pretty(cfg).map_err(|e| e.to_string())?;
+    let mut data = serde_json::to_vec_pretty(cfg)
+        .map_err(|e| Diagnostic::new(DiagKind::Settings).detail(e))?;
     data.push(b'\n');
-    let mut tmp =
-        tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())
+        .map_err(|e| Diagnostic::new(DiagKind::Settings).detail(e))?;
     tmp.write_all(&data)
         .and_then(|_| tmp.as_file().sync_all())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Diagnostic::new(DiagKind::Settings).detail(e))?;
     if read(path)?.as_deref() != original {
-        return Err("Файл изменён извне. Перечитайте его перед сохранением.".into());
+        return Err(Diagnostic::new(DiagKind::Conflict));
     }
     if original.is_some() {
         tmp.persist(path)
     } else {
         tmp.persist_noclobber(path)
     }
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| Diagnostic::new(DiagKind::Settings).detail(e))?;
     Ok(data)
 }
 struct App {
+    i18n: orbit_settings::i18n::Localiser,
     path: PathBuf,
     cfg: Settings,
     original: Option<Vec<u8>>,
+    failure: Option<Diagnostic>,
     status: String,
     blocked: bool,
 }
@@ -106,6 +110,9 @@ enum Msg {
     Reset,
 }
 impl App {
+    fn tr(&self, id: &str) -> String {
+        self.i18n.t(id, &[])
+    }
     fn boot() -> Self {
         let path = std::env::args_os()
             .nth(1)
@@ -116,9 +123,15 @@ impl App {
                     .with_file_name("settings.json")
             });
         let mut app = Self {
+            i18n: orbit_settings::i18n::Localiser::new(
+                &orbit_settings::settings_store::load_language(),
+                &sys_locale::get_locales().collect::<Vec<_>>(),
+                &orbit_settings::i18n::PackSet::installed(),
+            ),
             path: std::path::absolute(path).unwrap(),
             cfg: Settings::parse(DEFAULTS.as_bytes()).unwrap(),
             original: None,
+            failure: None,
             status: String::new(),
             blocked: true,
         };
@@ -130,11 +143,14 @@ impl App {
             let cfg = Settings::parse(raw.as_deref().unwrap_or(DEFAULTS.as_bytes()))?;
             Ok((raw, cfg))
         }) {
-            Ok((raw, cfg)) => {
+            Ok((raw, mut cfg)) => {
+                if raw.is_none() {
+                    cfg.name = self.tr("settings-my-menu")
+                }
                 self.status = if raw.is_some() {
-                    "Данные загружены"
+                    self.tr("settings-loaded")
                 } else {
-                    "Новый файл"
+                    self.tr("settings-new-file")
                 }
                 .into();
                 self.cfg = cfg;
@@ -143,12 +159,13 @@ impl App {
             }
             Err(e) => {
                 self.blocked = true;
-                self.status = format!("Ошибка чтения. {e}");
+                self.failure = Some(e);
             }
         }
     }
     fn update(&mut self, m: Msg) {
-        self.status = "Есть несохранённые изменения".into();
+        self.failure = None;
+        self.status = self.tr("settings-unsaved-changes").into();
         match m {
             Msg::Name(n) => self.cfg.name = n,
             Msg::Sectors(s) => self.cfg.sectors = s,
@@ -166,9 +183,9 @@ impl App {
                 match save(&self.path, self.original.as_deref(), &self.cfg) {
                     Ok(data) => {
                         self.original = Some(data);
-                        self.status = "Сохранено в JSON".into()
+                        self.status = self.tr("settings-saved-to-json").into()
                     }
-                    Err(e) => self.status = e,
+                    Err(e) => self.failure = Some(e),
                 }
             }
             Msg::Save => {}
@@ -177,10 +194,10 @@ impl App {
     fn view(&self) -> Element<'_, Msg> {
         let c = &self.cfg;
         let accent = c.accent.color();
-        let heading = |title: &'static str, value: String| {
+        let heading = |title: String, value: String| {
             row![text(title), space::horizontal(), text(value).color(accent)]
         };
-        let swatch = |a: Accent, title: &'static str| {
+        let swatch = |a: Accent, title: String| {
             button(text(title).size(14).color(a.color()))
                 .padding([8, 12])
                 .style(if c.accent == a {
@@ -191,23 +208,26 @@ impl App {
                 .on_press(Msg::Accent(a))
         };
         let form = column![
-            text("Название").color(MUTED),
-            text_input("Моё меню", &c.name)
+            text(self.tr("settings-name")).color(MUTED),
+            text_input(&self.tr("settings-my-menu"), &c.name)
                 .on_input(Msg::Name)
                 .padding(10),
-            heading("Секторы", c.sectors.to_string()),
+            heading(self.tr("settings-sectors"), c.sectors.to_string()),
             slider(3..=12, c.sectors, Msg::Sectors),
-            heading("Радиус", format!("{} px", c.radius)),
+            heading(
+                self.tr("settings-radius"),
+                self.i18n.number("settings-pixels", c.radius as f64, 0)
+            ),
             slider(96..=160, c.radius, Msg::Radius),
-            heading("Зазор", format!("{}°", c.gap)),
+            heading(self.tr("settings-gap"), format!("{}°", c.gap)),
             slider(0..=12, c.gap, Msg::Gap),
             checkbox(c.numbers)
-                .label("Показать номера")
+                .label(self.tr("settings-show-numbers"))
                 .on_toggle(Msg::Numbers),
             row![
-                swatch(Accent::Mint, "Мята"),
-                swatch(Accent::Iris, "Ирис"),
-                swatch(Accent::Peach, "Персик")
+                swatch(Accent::Mint, self.tr("settings-mint")),
+                swatch(Accent::Iris, self.tr("settings-iris")),
+                swatch(Accent::Peach, self.tr("settings-peach"))
             ]
             .spacing(5)
         ]
@@ -229,19 +249,22 @@ impl App {
                 .border(border::rounded(20))
         });
         let status = if self.blocked || c.validate().is_ok() {
-            self.status.clone()
+            self.failure
+                .as_ref()
+                .map(|d| self.i18n.diag(d))
+                .unwrap_or_else(|| self.status.clone())
         } else {
-            c.validate().unwrap_err()
+            self.i18n.diag(&c.validate().unwrap_err())
         };
         let actions = row![
-            button("По умолчанию")
+            button(text(self.tr("settings-defaults")))
                 .style(button::text)
                 .on_press(Msg::Reset),
-            button("Перечитать")
+            button(text(self.tr("settings-reload")))
                 .style(button::secondary)
                 .on_press(Msg::Reload),
             space::horizontal(),
-            button("Сохранить JSON")
+            button(text(self.tr("settings-save-json")))
                 .padding([10, 20])
                 .on_press_maybe((!self.blocked && c.validate().is_ok()).then_some(Msg::Save))
         ]
@@ -251,7 +274,7 @@ impl App {
             column![
                 row![
                     text("ORBIT").size(17).color(accent),
-                    text("Круговое меню").size(25)
+                    text(self.tr("settings-radial-menu")).size(25)
                 ]
                 .spacing(16)
                 .align_y(iced::Center),
@@ -436,10 +459,23 @@ fn main() -> iced::Result {
         log::set_max_level(log::LevelFilter::Info);
     }
     iced::application(App::boot, App::update, App::view)
-        .title(if cfg!(feature = "gpu") {
-            "Orbit - JSON - wgpu"
-        } else {
-            "Orbit - JSON - tiny-skia"
+        .title(|a: &App| {
+            a.i18n
+                .t(
+                    "settings-title",
+                    &[(
+                        "renderer",
+                        orbit_settings::i18n::Arg::S(
+                            if cfg!(feature = "gpu") {
+                                "wgpu"
+                            } else {
+                                "tiny-skia"
+                            }
+                            .into(),
+                        ),
+                    )],
+                )
+                .replace(['\u{2068}', '\u{2069}'], "")
         })
         .executor::<UiWorker>()
         .antialiasing(std::env::var_os("ORBIT_NO_MSAA").is_none())
@@ -483,11 +519,45 @@ mod tests {
         assert_eq!(Settings::parse(&fs::read(&p).unwrap()).unwrap(), c);
     }
     #[test]
+    fn settings_app_default_name_localised_only_on_create() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App {
+            i18n: orbit_settings::i18n::Localiser::new(
+                "en",
+                &[],
+                &orbit_settings::i18n::PackSet::builtin(),
+            ),
+            path: dir.path().join("menu.json"),
+            cfg: Settings::parse(DEFAULTS.as_bytes()).unwrap(),
+            original: None,
+            failure: None,
+            status: String::new(),
+            blocked: false,
+        };
+        app.reload();
+        assert_eq!(app.cfg.name, "My menu");
+        app.cfg.name = "Saved name".into();
+        app.update(Msg::Save);
+        app.i18n = orbit_settings::i18n::Localiser::new(
+            "ru",
+            &[],
+            &orbit_settings::i18n::PackSet::builtin(),
+        );
+        app.reload();
+        assert_eq!(app.cfg.name, "Saved name");
+    }
+    #[test]
     fn repaint_only_on_sector_change() {
         let app = App {
+            i18n: orbit_settings::i18n::Localiser::new(
+                "en",
+                &[],
+                &orbit_settings::i18n::PackSet::builtin(),
+            ),
             path: PathBuf::new(),
             cfg: Settings::parse(DEFAULTS.as_bytes()).unwrap(),
             original: None,
+            failure: None,
             status: String::new(),
             blocked: false,
         };
@@ -518,9 +588,15 @@ mod tests {
         let path = dir.path().join("bad.json");
         fs::write(&path, "{").unwrap();
         let mut app = App {
+            i18n: orbit_settings::i18n::Localiser::new(
+                "en",
+                &[],
+                &orbit_settings::i18n::PackSet::builtin(),
+            ),
             path,
             cfg: Settings::parse(DEFAULTS.as_bytes()).unwrap(),
             original: None,
+            failure: None,
             status: String::new(),
             blocked: false,
         };

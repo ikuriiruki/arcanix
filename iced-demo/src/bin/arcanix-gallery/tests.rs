@@ -74,29 +74,29 @@ fn editor_state() {
     let d = tempfile::tempdir().unwrap();
     s.dir = Some(d.path().into());
     for k in ["accent", "menu.ring"] {
-        s.update(Set(k.into(), json!("big")), l);
+        s.update(Set(k.into(), json!("big")), l, &g.i18n);
         assert!(s.error.is_some());
         assert!(!s.changed(k))
     }
-    s.update(Set("menu.ring".into(), json!(72)), l);
+    s.update(Set("menu.ring".into(), json!(72)), l, &g.i18n);
     assert!(s.changed("menu.ring"));
-    s.update(Reset("menu.ring".into()), l);
+    s.update(Reset("menu.ring".into()), l, &g.i18n);
     assert!(!s.changed("menu.ring"));
-    s.update(Set("menu.ring".into(), json!(68)), l);
+    s.update(Set("menu.ring".into(), json!(68)), l, &g.i18n);
     assert!(s.diff(l).tokens.is_empty());
     for id in ["CON", "arcanix", "../x"] {
-        s.update(Id(id.into()), l);
-        s.update(Save, l);
+        s.update(Id(id.into()), l, &g.i18n);
+        s.update(Save, l, &g.i18n);
         assert!(s.error.is_some())
     }
-    s.update(Id("demo".into()), l);
-    s.update(Set("menu.ring".into(), json!(72)), l);
-    s.update(Save, l);
+    s.update(Id("demo".into()), l, &g.i18n);
+    s.update(Set("menu.ring".into(), json!(72)), l, &g.i18n);
+    s.update(Save, l, &g.i18n);
     assert!(s.error.is_none(), "{:?}", s.error);
     assert_eq!(l.patch("demo").unwrap().tokens.len(), 1);
-    s.update(New("arcanix".into()), l);
-    s.update(Id("demo".into()), l);
-    s.update(Save, l);
+    s.update(New("arcanix".into()), l, &g.i18n);
+    s.update(Id("demo".into()), l, &g.i18n);
+    s.update(Save, l, &g.i18n);
     assert!(s.error.is_some());
 }
 #[test]
@@ -107,16 +107,16 @@ fn editor_roundtrip() {
     let l = &mut g.library;
     let d = tempfile::tempdir().unwrap();
     s.dir = Some(d.path().join("themes"));
-    s.update(Id("sample".into()), l);
-    s.update(Save, l);
+    s.update(Id("sample".into()), l, &g.i18n);
+    s.update(Save, l, &g.i18n);
     let path = s.origin.clone().unwrap();
     std::fs::write(path.join("timer.svg"), ICONS[0]).unwrap();
     s.patch.icons.insert("timer".into(), "timer.svg".into());
-    s.update(Id("copy".into()), l);
+    s.update(Id("copy".into()), l, &g.i18n);
     let output = d.path().join("copy").display().to_string();
-    s.update(Export(output.clone()), l);
+    s.update(Export(output.clone()), l, &g.i18n);
     assert!(s.error.is_none(), "{:?}", s.error);
-    s.update(Import(output), l);
+    s.update(Import(output), l, &g.i18n);
     assert!(s.error.is_none(), "{:?}", s.error);
     assert_eq!(l.load("copy").assets.overrides[0].1, ICONS[0].as_bytes());
 }
@@ -175,6 +175,11 @@ fn editor_preview_is_inert() {
 
 #[test]
 fn editor_gallery_render() {
+    for lang in ["ru", "en"] {
+        render_language(lang)
+    }
+}
+fn render_language(lang: &str) {
     use iced::{
         Rectangle, Size,
         advanced::{
@@ -184,6 +189,7 @@ fn editor_gallery_render() {
         },
     };
     let mut g = Gallery::default();
+    g.switch_language(lang);
     g.theme = ArcanixTheme::from_loaded(
         &Library::scan(&[]).0.load("arcanix-light"),
         Default::default(),
@@ -241,7 +247,7 @@ fn editor_gallery_render() {
         if std::env::var_os("ARCANIX_TEST_CAPTURE").is_some() {
             let img = image::RgbaImage::from_raw(1280, 800, bytes).unwrap();
             image::imageops::thumbnail(&img, 640, 400)
-                .save(format!("target/test/gallery-{i}.png"))
+                .save(format!("target/test/gallery-{lang}-{i}.png"))
                 .unwrap()
         }
     }
@@ -489,4 +495,102 @@ fn editor_multi_parent_budget() {
     let a = g.library.load("my-theme");
     assert_eq!(a.file.tokens()["menu.ring"], 75);
     assert_eq!(a.file.tokens()["menu.arc"], 86)
+}
+#[test]
+fn language_switch_keeps_state() {
+    let mut g = Gallery::default();
+    let _ = g.update(Msg::Language("ru".into()));
+    g.hex[0] = "#abc".into();
+    g.keyboard = Some(iced::widget::Id::new("hex0"));
+    g.editor.error = Some(Diagnostic::new(DiagKind::FontLoad));
+    let _ = g.update(Msg::Language("en".into()));
+    assert_eq!(g.hex[0], "#abc");
+    assert_eq!(g.keyboard, Some(iced::widget::Id::new("hex0")));
+    assert!(
+        g.i18n
+            .diag(g.editor.error.as_ref().unwrap())
+            .contains("font")
+    );
+    assert!(g.tr("window-title").contains("Gallery"));
+}
+
+#[test]
+fn export_keeps_all_languages() {
+    use editor::Action::*;
+    let (d, mut g) = fixture(json!({"strings":{"ru":["ru.ftl"],"en":["en.ftl"]}}));
+    let parent = d.path().join("parent");
+    std::fs::write(parent.join("ru.ftl"), "field-accent = Родитель").unwrap();
+    std::fs::write(parent.join("en.ftl"), "field-accent = Parent").unwrap();
+    let child = d.path().join("child");
+    std::fs::create_dir(&child).unwrap();
+    std::fs::write(child.join("ru.ftl"), "field-material = Потомок").unwrap();
+    std::fs::write(child.join("theme.json"),json!({"id":"child","name":"Child","extends":"parent","formatVersion":2,"strings":{"ru":["ru.ftl"]}}).to_string()).unwrap();
+    g.library = Library::scan(&[d.path().into()]).0;
+    let layers = g.library.load("child").assets.strings;
+    assert_eq!(layers.iter().filter(|(_, s)| s.folder == parent).count(), 2);
+    assert_eq!(layers.last().unwrap().1.folder, child);
+    g.switch_language("en");
+    let _ = g.edit(Open("child".into()));
+    let path = d.path().join("bundle").display().to_string();
+    let _ = g.edit(Export(path.clone()));
+    assert!(g.editor.error.is_none(), "{:?}", g.editor.error);
+    let dest = tempfile::tempdir().unwrap();
+    g.library = Library::scan(&[]).0;
+    g.editor.dir = Some(dest.path().into());
+    let _ = g.edit(Import(path));
+    assert!(g.editor.error.is_none(), "{:?}", g.editor.error);
+    g.switch_language("ru");
+    let a = g.library.load("child");
+    let labels = g.i18n.with_theme(&a.assets);
+    assert_eq!(labels.label(Some("field-accent"), ""), "Родитель");
+    assert_eq!(labels.label(Some("field-material"), ""), "Потомок");
+    assert_eq!(a.assets.strings.len(), 3);
+}
+
+#[test]
+fn missing_translation_is_warning() {
+    let (_d, g) = fixture(json!({"strings":{"ru":["missing.ftl"]}}));
+    let a = g.library.load("parent");
+    assert!(a.errors.is_empty());
+    assert_eq!(a.assets.translation_warnings.len(), 1);
+}
+
+#[test]
+fn title_follows_language() {
+    let mut g = Gallery::default();
+    let title = g.title();
+    let _ = g.update(Msg::Language("ru".into()));
+    assert_ne!(title, g.title());
+    assert_eq!(settings_store::load_language(), "ru");
+    let _ = g.edit(editor::Action::New("arcanix".into()));
+    assert_eq!(g.editor.patch.name, g.tr("editor-new-name"));
+    let _ = g.update(Msg::Dialog);
+    let _ = g.update(Msg::Language("en".into()));
+    assert_eq!(g.language, "ru");
+    let _ = g.update(Msg::Cancel);
+    let path = settings_store::config_root().unwrap().join("settings.json");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(path).unwrap();
+    let _ = g.update(Msg::Language("en".into()));
+    assert_eq!(g.title(), title);
+    assert!(g.warning.is_some());
+}
+
+#[test]
+fn translation_read_failure_blocks_copy_only() {
+    let (dir, g) = fixture(json!({"strings":{"ru":["huge.ftl"]}}));
+    let folder = dir.path().join("parent");
+    std::fs::write(folder.join("huge.ftl"), vec![32; (512 << 10) + 1]).unwrap();
+    let a = g.library.load("parent");
+    assert!(a.errors.is_empty());
+    assert_eq!(
+        a.assets.translation_warnings[0].kind,
+        DiagKind::ThemeStrings
+    );
+    let mut base = g.library.load("arcanix");
+    let mut budget = Budget::capturing();
+    assert!(
+        base.apply_with_budget(g.library.patch("parent").unwrap(), &folder, &mut budget)
+            .is_err()
+    );
 }

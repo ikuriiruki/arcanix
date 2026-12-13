@@ -1,3 +1,5 @@
+mod diag;
+pub use diag::*;
 mod catalog;
 pub use catalog::*;
 use iced::Color;
@@ -27,6 +29,8 @@ pub struct ThemeFile {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Field {
     pub key: String,
+    #[serde(default, rename = "labelId", skip_serializing_if = "Option::is_none")]
+    pub label_id: Option<String>,
     pub label: String,
     #[serde(rename = "type")]
     kind: String,
@@ -42,6 +46,8 @@ pub struct Field {
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct OptionDef {
+    #[serde(default, rename = "labelId", skip_serializing_if = "Option::is_none")]
+    pub label_id: Option<String>,
     pub label: String,
     pub value: String,
     #[serde(default)]
@@ -93,26 +99,28 @@ fn color(
     raw: &ThemeSettings,
     stack: &mut HashSet<String>,
     out: &mut BTreeMap<String, Color>,
-) -> Result<Color, String> {
+) -> Result<Color, Diagnostic> {
     if let Some(c) = out.get(k) {
         return Ok(*c);
     }
     if !stack.insert(k.into()) {
-        return Err(format!("cycle: {k}"));
+        return Err(Diagnostic::new(DiagKind::TokenCycle).arg("k", &k));
     }
-    let v = raw.get(k).ok_or_else(|| format!("Не найдена ссылка {k}"))?;
+    let v = raw
+        .get(k)
+        .ok_or_else(|| Diagnostic::new(DiagKind::MissingReference).arg("k", &k))?;
     let c = if let Some(s) = v.as_str() {
-        hex(s).ok_or_else(|| format!("Неверный цвет {k}"))?
+        hex(s).ok_or_else(|| Diagnostic::new(DiagKind::InvalidColor).arg("k", &k))?
     } else {
         let r = v["ref"]
             .as_str()
-            .ok_or_else(|| format!("Неверная ссылка {k}"))?;
+            .ok_or_else(|| Diagnostic::new(DiagKind::InvalidReference).arg("k", &k))?;
         let a = v["alpha"]
             .as_f64()
             .filter(|a| (0.0..=1.).contains(a))
-            .ok_or_else(|| format!("Неверная прозрачность {k}"))?;
+            .ok_or_else(|| Diagnostic::new(DiagKind::InvalidOpacity).arg("k", &k))?;
         if v.as_object().map(|o| o.len()) != Some(2) {
-            return Err(format!("Неверное значение {k}"));
+            return Err(Diagnostic::new(DiagKind::InvalidValue).arg("k", &k));
         }
         Color {
             a: a as f32,
@@ -179,7 +187,7 @@ fn resolve(
     f: &ThemeFile,
     settings: &ThemeSettings,
     bundles: bool,
-) -> Result<(Tokens, ThemeSettings), String> {
+) -> Result<(Tokens, ThemeSettings), Diagnostic> {
     let mut raw = f.tokens.clone();
     let mut values = ThemeSettings::new();
     for field in &f.fields {
@@ -195,11 +203,11 @@ fn resolve(
     for (k, v) in &mut raw {
         if let Some(s) = v["setting"].as_str() {
             if v.as_object().unwrap().len() != 1 || s != k {
-                return Err(format!("Неверное значение настройки {k}"));
+                return Err(Diagnostic::new(DiagKind::InvalidSetting).arg("k", &k));
             }
             *v = values
                 .get(s)
-                .ok_or_else(|| format!("Неизвестная настройка {s}"))?
+                .ok_or_else(|| Diagnostic::new(DiagKind::UnknownSetting).arg("s", &s))?
                 .clone()
         }
     }
@@ -208,10 +216,10 @@ fn resolve(
         if v.is_object() || v.as_str().and_then(hex).is_some() {
             let c = color(k, &raw, &mut HashSet::new(), &mut colors)?;
             if !validate(k, &Value::String("#ffffff".into())) || k == "accent" && c.a != 1. {
-                return Err(format!("Проверьте значение {k}"));
+                return Err(Diagnostic::new(DiagKind::CheckValue).arg("k", &k));
             }
         } else if !validate(k, v) {
-            return Err(format!("Недопустимое значение токена {k}"));
+            return Err(Diagnostic::new(DiagKind::TokenType).arg("k", &k));
         }
     }
     let n = |k: &str| raw[k].as_f64().unwrap();
@@ -222,7 +230,7 @@ fn resolve(
         || n("controls.knob") > n("controls.toggle_height")
         || n("controls.toggle_height") > n("controls.toggle_width")
     {
-        return Err("Проверьте размеры меню, кнопок и переключателей".into());
+        return Err(Diagnostic::new(DiagKind::ControlSize));
     }
     Ok((
         Tokens {
@@ -256,32 +264,33 @@ fn unique_tokens<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ThemeSettings
     }
     d.deserialize_map(Map)
 }
-pub fn parse(json: &str) -> Result<ThemeFile, String> {
-    let f: ThemeFile = serde_json::from_str(json).map_err(|e| e.to_string())?;
+pub fn parse(json: &str) -> Result<ThemeFile, Diagnostic> {
+    let f: ThemeFile =
+        serde_json::from_str(json).map_err(|e| Diagnostic::new(DiagKind::ThemeHeader).detail(e))?;
     check(f)
 }
-pub fn check(f: ThemeFile) -> Result<ThemeFile, String> {
+pub fn check(f: ThemeFile) -> Result<ThemeFile, Diagnostic> {
     if f.extends.is_some()
         || f.format_version != 2
         || f.settings_version == 0
         || f.id.is_empty()
         || f.name.is_empty()
     {
-        return Err("Неверная версия или название темы".into());
+        return Err(Diagnostic::new(DiagKind::ThemeHeader));
     }
     for (k, b) in &f.backgrounds {
         if !matches!(k.as_str(), "window" | "card" | "example") {
-            return Err(format!("Проверьте значение {k}"));
+            return Err(Diagnostic::new(DiagKind::CheckValue).arg("k", &k));
         }
         b.validate()?;
     }
     for k in self::base().tokens.keys() {
         if !f.tokens.contains_key(k) {
-            return Err(format!("Нет токена {k}"));
+            return Err(Diagnostic::new(DiagKind::MissingToken).arg("k", &k));
         }
     }
     if f.tokens.len() != self::base().tokens.len() {
-        return Err("В теме есть неизвестный токен".into());
+        return Err(Diagnostic::new(DiagKind::ExtraToken));
     }
     let mut keys = HashSet::new();
     let mut owners = BTreeMap::new();
@@ -292,14 +301,14 @@ pub fn check(f: ThemeFile) -> Result<ThemeFile, String> {
                 || field.max != expected.max
                 || field.step != expected.step)
         {
-            return Err(format!("Неверные границы поля {}", field.key));
+            return Err(Diagnostic::new(DiagKind::FieldBounds).arg("first", &field.key));
         }
         if field.options.len() > 64
             || field.presets.len() > 64
             || (field.kind != "enum" && !field.options.is_empty())
             || (field.kind != "color" && !field.presets.is_empty())
         {
-            return Err(format!("Неверные варианты поля {}", field.key));
+            return Err(Diagnostic::new(DiagKind::FieldOptions).arg("first", &field.key));
         }
         if field.key == "material"
             && field
@@ -307,15 +316,15 @@ pub fn check(f: ThemeFile) -> Result<ThemeFile, String> {
                 .iter()
                 .any(|o| !validate("material", &Value::String(o.value.clone())))
         {
-            return Err("Неизвестный материал окна".into());
+            return Err(Diagnostic::new(DiagKind::UnknownMaterial));
         }
         if !keys.insert(&field.key) || !field.valid(&field.default) {
-            return Err(format!("Проверьте имя и значение поля {}", field.key));
+            return Err(Diagnostic::new(DiagKind::FieldValue).arg("first", &field.key));
         }
         let mut options = HashSet::new();
         for o in field.options.iter().chain(&field.presets) {
             if !options.insert(&o.value) || !field.valid(&Value::String(o.value.clone())) {
-                return Err(format!("Недопустимый вариант {}", o.value));
+                return Err(Diagnostic::new(DiagKind::OptionValue).arg("first", &o.value));
             }
             for (k, v) in &o.tokens {
                 if !validate(k, v)
@@ -323,14 +332,14 @@ pub fn check(f: ThemeFile) -> Result<ThemeFile, String> {
                         .insert(k, &field.key)
                         .is_some_and(|old| old != &field.key)
                 {
-                    return Err(format!("Недопустимое переопределение {k}"));
+                    return Err(Diagnostic::new(DiagKind::InvalidOverride).arg("k", &k));
                 }
             }
         }
     }
     for field in &self::base().fields {
         if !keys.contains(&field.key) {
-            return Err(format!("Нет поля {}", field.key));
+            return Err(Diagnostic::new(DiagKind::MissingField).arg("first", &field.key));
         }
     }
     resolve(&f, &ThemeSettings::new(), false)?;
@@ -363,7 +372,7 @@ impl ArcanixTheme {
     pub fn file(&self) -> &ThemeFile {
         &self.file
     }
-    pub fn from_file(file: ThemeFile, s: ThemeSettings) -> Result<Self, String> {
+    pub fn from_file(file: ThemeFile, s: ThemeSettings) -> Result<Self, Diagnostic> {
         let (t, settings) = resolve(&file, &s, true)?;
         Ok(Self {
             family: lookup(t.values["font.family"].as_str().unwrap_or_default())
@@ -388,9 +397,9 @@ impl ArcanixTheme {
         .expect("validated theme");
         self.dwm = dwm;
     }
-    pub fn set(&mut self, k: &str, v: Value) -> Result<(), String> {
+    pub fn set(&mut self, k: &str, v: Value) -> Result<(), Diagnostic> {
         if !self.settings.contains_key(k) {
-            return Err(format!("Неверное значение {k}"));
+            return Err(Diagnostic::new(DiagKind::InvalidValue).arg("k", &k));
         }
         let mut s = (*self.settings).clone();
         s.insert(k.into(), v);
@@ -493,6 +502,7 @@ mod motion;
 #[cfg(test)]
 mod tests;
 pub use motion::*;
+pub mod gallery;
 pub mod widget;
 
 #[cfg(feature = "theme-diagnostics")]

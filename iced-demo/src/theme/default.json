@@ -7,6 +7,7 @@
   "fields": [
     {
       "key": "accent",
+      "labelId": "field-accent",
       "label": "Акцент",
       "type": "color",
       "default": "#8FCDFF",
@@ -14,28 +15,34 @@
       "presets": [
         {
           "value": "#8FCDFF",
+          "labelId": "preset-accent-sky",
           "label": "Небесный"
         },
         {
           "value": "#A7EDDD",
+          "labelId": "preset-accent-mint",
           "label": "Мята"
         },
         {
           "value": "#BDB1FF",
+          "labelId": "preset-accent-iris",
           "label": "Ирис"
         },
         {
           "value": "#FFB893",
+          "labelId": "preset-accent-peach",
           "label": "Персик"
         },
         {
           "value": "#C6F36B",
+          "labelId": "preset-accent-lime",
           "label": "Лайм"
         }
       ]
     },
     {
       "key": "material",
+      "labelId": "field-material",
       "label": "Материал",
       "type": "enum",
       "default": "acrylic",
@@ -43,16 +50,19 @@
       "options": [
         {
           "value": "acrylic",
+          "labelId": "option-material-acrylic",
           "label": "Акрил",
           "tokens": {}
         },
         {
           "value": "mica",
+          "labelId": "option-material-mica",
           "label": "Слюда",
           "tokens": {}
         },
         {
           "value": "solid",
+          "labelId": "option-material-solid",
           "label": "Сплошной",
           "tokens": {}
         }
@@ -60,6 +70,7 @@
     },
     {
       "key": "visibility.acrylic",
+      "labelId": "field-visibility-acrylic",
       "label": "Видимость",
       "type": "integer",
       "default": 37,
@@ -69,6 +80,7 @@
     },
     {
       "key": "visibility.mica",
+      "labelId": "field-visibility-mica",
       "label": "Видимость",
       "type": "integer",
       "default": 27,
@@ -78,6 +90,7 @@
     },
     {
       "key": "darkening",
+      "labelId": "field-darkening",
       "label": "Затемнение",
       "type": "integer",
       "default": 0,
@@ -87,6 +100,7 @@
     },
     {
       "key": "roundness",
+      "labelId": "field-roundness",
       "label": "Скругление",
       "type": "enum",
       "default": "soft",
@@ -94,6 +108,7 @@
       "options": [
         {
           "value": "sharp",
+          "labelId": "option-roundness-sharp",
           "label": "Чёткое",
           "tokens": {
             "radius.window": 12,
@@ -103,6 +118,7 @@
         },
         {
           "value": "medium",
+          "labelId": "option-roundness-medium",
           "label": "Среднее",
           "tokens": {
             "radius.window": 16,
@@ -112,6 +128,7 @@
         },
         {
           "value": "soft",
+          "labelId": "option-roundness-soft",
           "label": "Мягкое",
           "tokens": {
             "radius.window": 22,
@@ -121,6 +138,7 @@
         },
         {
           "value": "round",
+          "labelId": "option-roundness-round",
           "label": "Круглое",
           "tokens": {
             "radius.window": 28,
@@ -130,6 +148,7 @@
         },
         {
           "value": "contrast",
+          "labelId": "option-roundness-contrast",
           "label": "Контраст",
           "tokens": {
             "radius.window": 26,
@@ -141,6 +160,7 @@
     },
     {
       "key": "motion.speed",
+      "labelId": "field-motion-speed",
       "label": "Скорость",
       "type": "number",
       "default": 1,
@@ -151,6 +171,7 @@
     },
     {
       "key": "font.weights",
+      "labelId": "field-font-weights",
       "label": "Начертание",
       "type": "enum",
       "default": "regular",
@@ -158,6 +179,7 @@
       "options": [
         {
           "value": "light",
+          "labelId": "option-font-weights-300-500",
           "label": "300 / 500",
           "tokens": {
             "font.display.weight": 500,
@@ -169,6 +191,7 @@
         },
         {
           "value": "regular",
+          "labelId": "option-font-weights-400-600",
           "label": "400 / 600",
           "tokens": {
             "font.display.weight": 600,

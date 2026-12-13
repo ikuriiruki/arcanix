@@ -1,7 +1,7 @@
 use super::*;
 impl Gallery {
     pub(super) fn foundations<'a>(&'a self, t: &'a ArcanixTheme) -> El<'a> {
-        let mut c = iced::widget::column![t.text("title", "Цвета")].spacing(12);
+        let mut c = iced::widget::column![t.text("title", self.tr("ui-colours"))].spacing(12);
         let colors = t.colors().collect::<Vec<_>>();
         for pair in colors.chunks(2) {
             let mut r = row![].spacing(10);
@@ -44,22 +44,25 @@ impl Gallery {
         let mut c = iced::widget::column![
             t.text(
                 "caption",
-                "Наведите, нажмите или пройдите клавишей Tab, чтобы увидеть состояния"
+                self.tr("controls-hover-press-or-use-tab-to-preview")
             ),
-            t.text("title", "Кнопки")
+            t.text("title", self.tr("controls-buttons"))
         ]
         .spacing(14);
         for on in [true, false] {
             let mut r = row![].spacing(8);
-            for (k, label) in [
-                (Glow, "Со свечением"),
-                (Primary, "Главная"),
-                (Secondary, "Обычная"),
-                (Ghost, "Тихая"),
-            ] {
+            for (index, (k, label)) in [
+                (Glow, self.tr("controls-glow")),
+                (Primary, self.tr("controls-primary")),
+                (Secondary, self.tr("controls-secondary")),
+                (Ghost, self.tr("controls-quiet")),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 r = r.push(press(
                     t,
-                    format!("{label}{on}"),
+                    format!("{index}{on}"),
                     row![glyph(Icon::Play, 15.), t.text("strong", label)]
                         .spacing(6)
                         .align_y(Center),
@@ -70,11 +73,15 @@ impl Gallery {
             c = c.push(r)
         }
         c = c
-            .push(t.text("title", "Выбор"))
+            .push(t.text("title", self.tr("controls-selection")))
             .push(segments(
                 t,
-                "choose",
-                vec!["День".into(), "Неделя".into(), "Месяц".into()],
+                "choose", // i18n-ignore: Internal identifier or build setting.
+                vec![
+                    self.tr("controls-day"),
+                    self.tr("controls-week"),
+                    self.tr("controls-month"),
+                ],
                 self.choice,
                 Msg::Choose,
             ))
@@ -82,14 +89,20 @@ impl Gallery {
             .push(
                 row![
                     toggle(t, "toggle", self.toggle, Msg::Toggle),
-                    checkbox(t, "check", "Показывать подписи", self.check, Msg::Check)
+                    checkbox(
+                        t,
+                        "check",
+                        self.tr("controls-show-labels"),
+                        self.check,
+                        Msg::Check
+                    )
                 ]
                 .spacing(12)
                 .align_y(Center),
             )
             .push(
                 container(
-                    text_input("Введите текст", &self.input)
+                    text_input(&self.tr("controls-enter-text"), &self.input)
                         .id("sample-input")
                         .on_input(Msg::Input)
                         .padding(10),
@@ -102,7 +115,7 @@ impl Gallery {
             .push(backdrop(
                 t,
                 "card",
-                container(t.text("body", "Карточка"))
+                container(t.text("body", self.tr("controls-card")))
                     .padding(12)
                     .width(Fill)
                     .class(Card)
@@ -116,9 +129,9 @@ impl Gallery {
                     t.text(
                         "body",
                         if i == 0 {
-                            "Обычная строка"
+                            self.tr("controls-normal-row")
                         } else {
-                            "Выбранная строка"
+                            self.tr("controls-selected-row")
                         }
                     ),
                     Space::new().width(Fill),
@@ -134,10 +147,30 @@ impl Gallery {
             ("critical", 10.),
             ("neutral", 100.),
         ] {
-            c = c.push(self.bar(t, k, v, "сброс через 25 мин"))
+            c = c.push(self.bar(
+                t,
+                k,
+                v,
+                &self.i18n.t(
+                    "examples-reset",
+                    &[(
+                        "time",
+                        Arg::S(self.i18n.until(std::time::Duration::from_secs(25 * 60))),
+                    )],
+                ),
+            ))
         }
-        c.push(container(t.text("value", "19h 38m")).width(48))
-            .into()
+        c.push(
+            container(
+                t.text(
+                    "value",
+                    self.i18n
+                        .duration(std::time::Duration::from_secs(1178 * 60)),
+                ),
+            )
+            .width(48),
+        )
+        .into()
     }
     pub(super) fn bar<'a>(&'a self, t: &'a ArcanixTheme, k: &str, v: f32, label: &str) -> El<'a> {
         let key = level(k);
@@ -145,7 +178,7 @@ impl Gallery {
             row![
                 t.text("caption", label.to_owned()),
                 Space::new().width(Fill),
-                t.text("strong", format!("{v}%"))
+                t.text("strong", self.i18n.number("format-percent", v as f64, 0))
             ],
             progress_bar(0.0..=100., v)
                 .class(key)

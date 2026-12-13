@@ -3,7 +3,7 @@ use super::*;
 pub struct ThemeFonts {
     pub bytes: Vec<Vec<u8>>,
     pub families: BTreeMap<String, &'static str>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Diagnostic>,
 }
 static N: OnceLock<std::sync::Mutex<Vec<&'static str>>> = OnceLock::new();
 pub(super) fn lookup(s: &str) -> Option<&'static str> {
@@ -25,13 +25,13 @@ pub fn load_fonts(a: &Assets, b: &mut Budget) -> ThemeFonts {
     let mut out = ThemeFonts::default();
     let roles = ["display", "title", "strong", "body", "caption"];
     for (k, v) in &a.fonts {
-        let r = (|| -> Result<_, String> {
+        let r = (|| -> Result<_, Diagnostic> {
             if k != "*" && !roles.contains(&k.as_str()) {
-                return Err(format!("Неизвестная роль шрифта {k}"));
+                return Err(Diagnostic::new(DiagKind::FontRole).arg("k", &k));
             }
             let data = read_bounded(&v.folder, &v.value, FONT_LIMIT, b)?;
             let face = ttf_parser::Face::parse(&data, 0)
-                .map_err(|e| format!("Не удалось прочитать шрифт ({e})"))?;
+                .map_err(|e| Diagnostic::new(DiagKind::FontUnreadable).detail(e))?;
             let name = [16, 1]
                 .into_iter()
                 .find_map(|id| {
@@ -41,8 +41,8 @@ pub fn load_fonts(a: &Assets, b: &mut Budget) -> ThemeFonts {
                         .find_map(|n| n.to_string())
                 })
                 .filter(|s| !s.is_empty() && s.len() <= 64)
-                .ok_or("В файле нет названия шрифта")?;
-            let name = intern(&name).ok_or("Достигнут предел в 64 семейства шрифтов")?;
+                .ok_or(Diagnostic::new(DiagKind::FontName))?;
+            let name = intern(&name).ok_or(Diagnostic::new(DiagKind::FontLimit))?;
             out.bytes.push(data);
             for role in roles {
                 if k == "*" || k == role {
@@ -52,7 +52,7 @@ pub fn load_fonts(a: &Assets, b: &mut Budget) -> ThemeFonts {
             Ok(())
         })();
         if let Err(e) = r {
-            out.errors.push(format!("{}: {e}", v.value))
+            out.errors.push(e.context(&v.value))
         }
     }
     out

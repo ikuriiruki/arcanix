@@ -4,19 +4,13 @@ use std::{
     path::{Path, PathBuf},
 };
 pub fn user_dir() -> Option<PathBuf> {
-    let env = |k| std::env::var_os(k).map(PathBuf::from);
-    if cfg!(windows) {
-        Some(env("APPDATA")?.join("Arcanix/themes"))
-    } else {
-        Some(
-            env("XDG_CONFIG_HOME")
-                .or_else(|| env("HOME").map(|p| p.join(".config")))?
-                .join("arcanix/themes"),
-        )
-    }
+    Some(crate::settings_store::config_root()?.join("themes"))
 }
 #[derive(Clone, Debug, Default)]
 pub struct Assets {
+    pub translations: Vec<(String, Arc<fluent_bundle::FluentResource>)>,
+    pub translation_warnings: Vec<Diagnostic>,
+    pub strings: Vec<(String, Sourced<String>)>,
     pub images: BTreeMap<String, iced::widget::image::Handle>,
     pub overrides: Vec<(Icon, Vec<u8>)>,
     pub loaded_fonts: ThemeFonts,
@@ -28,51 +22,49 @@ pub struct Assets {
 pub struct Loaded {
     pub file: ThemeFile,
     pub assets: Assets,
-    pub errors: Vec<String>,
+    pub errors: Vec<Diagnostic>,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Library {
     pub generation: u64,
-    invalid: BTreeMap<String, (String, String)>,
+    invalid: BTreeMap<String, (String, Diagnostic)>,
     entries: BTreeMap<String, Sourced<ThemePatch>>,
 }
-pub fn plain(p: &Path) -> Result<(), String> {
+pub fn plain(p: &Path) -> Result<(), Diagnostic> {
     let m = p
         .symlink_metadata()
-        .map_err(|e| format!("Не удалось прочитать файл или папку ({e})"))?;
+        .map_err(|e| Diagnostic::new(DiagKind::FileRead).detail(e))?;
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         if m.file_attributes() & 1024 != 0 {
-            return Err("Вместо ссылки выберите обычную папку или файл".into());
+            return Err(Diagnostic::new(DiagKind::FileLink));
         }
     }
     if m.is_symlink() {
-        return Err("Вместо ссылки выберите обычную папку или файл".into());
+        return Err(Diagnostic::new(DiagKind::FileLink));
     }
     Ok(())
 }
-pub fn read_patch(p: &Path) -> Result<ThemePatch, String> {
+pub fn read_patch(p: &Path) -> Result<ThemePatch, Diagnostic> {
     decode(&manifest(p)?)
 }
-fn manifest(p: &Path) -> Result<Vec<u8>, String> {
+fn manifest(p: &Path) -> Result<Vec<u8>, Diagnostic> {
     plain(p)?;
     plain(&p.join("theme.json"))?;
     read_bounded(p, "theme.json", THEME_LIMIT, &mut Budget::new())
 }
-fn decode(bytes: &[u8]) -> Result<ThemePatch, String> {
+fn decode(bytes: &[u8]) -> Result<ThemePatch, Diagnostic> {
     let a: ThemePatch = serde_json::from_slice(&bytes).map_err(|e| {
-        format!(
-            "Ошибка в theme.json, строка {}, столбец {}. Проверьте поля и типы значений",
-            e.line(),
-            e.column()
-        )
+        Diagnostic::new(DiagKind::Manifest)
+            .arg("first", &e.line())
+            .arg("second", &e.column())
     })?;
     valid_id(&a.id)?;
     Ok(a)
 }
 impl Library {
-    pub fn scan(dirs: &[PathBuf]) -> (Self, Vec<String>) {
+    pub fn scan(dirs: &[PathBuf]) -> (Self, Vec<Diagnostic>) {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mut l = Self::default();
         l.generation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -91,7 +83,7 @@ impl Library {
             let dirs = match fs::read_dir(root) {
                 Ok(d) => d,
                 Err(e) => {
-                    errors.push(format!("Не удалось прочитать файл или папку ({e})"));
+                    errors.push(Diagnostic::new(DiagKind::FileRead).detail(e));
                     continue;
                 }
             };
@@ -103,7 +95,7 @@ impl Library {
                 let bytes = match manifest(&folder) {
                     Ok(b) => b,
                     Err(e) => {
-                        errors.push(format!("{}: {e}", folder.display()));
+                        errors.push(e.context(folder.display()));
                         continue;
                     }
                 };
@@ -114,10 +106,9 @@ impl Library {
                     {
                         l.entries.insert(p.id.clone(), Sourced { folder, value: p });
                     }
-                    Ok(_) => errors.push(format!(
-                        "Идентификатор повторяется или не совпадает с папкой {}",
-                        folder.display()
-                    )),
+                    Ok(_) => errors.push(
+                        Diagnostic::new(DiagKind::DuplicateId).arg("first", &folder.display()),
+                    ),
                     Err(e) => {
                         #[derive(Deserialize)]
                         struct Header {
@@ -130,7 +121,7 @@ impl Library {
                         {
                             l.invalid.insert(h.id, (h.extends, e.clone()));
                         }
-                        errors.push(format!("{}: {e}", folder.display()))
+                        errors.push(e.context(folder.display()))
                     }
                 }
             }
@@ -168,18 +159,20 @@ impl Library {
         while id != "arcanix" {
             if !seen.insert(id) {
                 chain.push(id);
-                out.errors
-                    .push(format!("Цикл наследования {}", chain.join(" \u{2192} ")));
+                out.errors.push(
+                    Diagnostic::new(DiagKind::ThemeCycle).arg("first", &chain.join(" \u{2192} ")),
+                );
                 return out;
             }
             let Some(p) = self.patch(id) else {
                 if let Some((parent, reason)) = self.invalid.get(id) {
-                    out.errors.push(format!("{id}: {reason}"));
+                    out.errors.push(reason.clone().context(id));
                     chain.clear();
                     id = parent;
                     continue;
                 }
-                out.errors.push(format!("Тема не найдена {id}"));
+                out.errors
+                    .push(Diagnostic::new(DiagKind::ThemeUnknownParent).arg("id", &id));
                 return out;
             };
             chain.push(id);
@@ -188,22 +181,18 @@ impl Library {
         for id in chain.into_iter().rev() {
             let e = &self.entries[id];
             if let Err(err) = out.apply(&e.value, &e.folder) {
-                out.errors.push(format!(
-                    "{id}: {}",
-                    err.replace("change it through field ", "Измените значение через поле ")
-                ));
+                out.errors.push(err.context(id));
                 break;
             }
         }
         if intern(out.file.tokens["font.family"].as_str().unwrap_or_default()).is_none() {
-            out.errors
-                .push("Достигнут предел в 64 семейства шрифтов".into())
+            out.errors.push(Diagnostic::new(DiagKind::FontLimit))
         }
         out
     }
 }
 impl Loaded {
-    pub fn apply(&mut self, p: &ThemePatch, folder: &Path) -> Result<(), String> {
+    pub fn apply(&mut self, p: &ThemePatch, folder: &Path) -> Result<(), Diagnostic> {
         self.apply_with_budget(p, folder, &mut Budget::new())
     }
     pub fn apply_with_budget(
@@ -211,7 +200,7 @@ impl Loaded {
         p: &ThemePatch,
         folder: &Path,
         budget: &mut Budget,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diagnostic> {
         if !folder.as_os_str().is_empty() {
             budget.bind(folder)?;
             budget.check_folder(folder)?;
@@ -222,9 +211,45 @@ impl Loaded {
             merge(&self.file, p)?
         };
 
+        for (tag, paths) in &p.strings {
+            for path in paths {
+                let warning = || {
+                    Diagnostic::new(DiagKind::ThemeStrings).arg("path", folder.join(path).display())
+                };
+                let bytes = match read_bounded(folder, path, 512 << 10, budget) {
+                    Ok(bytes) => bytes,
+                    Err(e) if budget.capturing_files() => return Err(e),
+                    Err(_) => {
+                        self.assets.translation_warnings.push(warning());
+                        continue;
+                    }
+                };
+                if let (Some(locale), Ok(src)) =
+                    (crate::i18n::theme_tag(tag), String::from_utf8(bytes))
+                {
+                    let (resource, bad) = crate::i18n::theme_resource(&src);
+                    if bad {
+                        self.assets.translation_warnings.push(warning());
+                    }
+                    self.assets
+                        .translations
+                        .push((locale.to_string(), Arc::new(resource)));
+                } else {
+                    self.assets.translation_warnings.push(warning());
+                }
+                self.assets.strings.push((
+                    tag.clone(),
+                    Sourced {
+                        folder: folder.into(),
+                        value: path.clone(),
+                    },
+                ));
+            }
+        }
         for (k, v) in &p.icons {
             let Some(i) = Icon::from_name(k) else {
-                self.errors.push(format!("Неизвестная иконка {k}"));
+                self.errors
+                    .push(Diagnostic::new(DiagKind::UnknownIcon).arg("k", &k));
                 continue;
             };
             match read_bounded(folder, v, SVG_LIMIT, budget).and_then(|b| safe_svg(&b).map(|_| b)) {
@@ -233,7 +258,7 @@ impl Loaded {
                     self.assets.overrides.push((i, data))
                 }
                 Err(e) => {
-                    self.errors.push(format!("{k} {v}: {e}"));
+                    self.errors.push(e.context(format!("{k} {v}")));
                     continue;
                 }
             }
@@ -247,7 +272,8 @@ impl Loaded {
         }
         for (k, v) in &p.backgrounds {
             if !matches!(k.as_str(), "window" | "card" | "example") {
-                self.errors.push(format!("Неизвестный фон {k}"));
+                self.errors
+                    .push(Diagnostic::new(DiagKind::UnknownBackground).arg("k", &k));
                 continue;
             }
             match v.load(folder, budget) {
@@ -264,7 +290,7 @@ impl Loaded {
                         },
                     );
                 }
-                Err(e) => self.errors.push(format!("{k}: {e}")),
+                Err(e) => self.errors.push(e.context(k)),
             }
         }
         let mut local = Assets::default();
@@ -296,14 +322,14 @@ impl Loaded {
     }
 }
 impl ArcanixTheme {
-    pub fn from_loaded(l: &Loaded, s: ThemeSettings) -> Result<Self, String> {
+    pub fn from_loaded(l: &Loaded, s: ThemeSettings) -> Result<Self, Diagnostic> {
         Self::with_assets(l.file.clone(), Arc::new(l.assets.clone()), s)
     }
     pub fn with_assets(
         file: ThemeFile,
         assets: Arc<Assets>,
         s: ThemeSettings,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Diagnostic> {
         let mut t = Self::from_file(file, s)?;
         if !assets.overrides.is_empty() {
             t.icons = icons(t.n("icon.stroke"), &assets.overrides)

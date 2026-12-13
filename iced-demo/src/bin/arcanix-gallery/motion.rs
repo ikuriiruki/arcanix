@@ -3,22 +3,35 @@ impl Gallery {
     pub(super) fn motion(&self) -> El<'_> {
         let t = &self.theme;
         let mut c = iced::widget::column![].spacing(12);
+        // i18n-ignore: Animation timing keys.
         for k in ["fast", "base", "enter", "exit"] {
-            c = c.push(t.text("body", format!("{k}   {} мс", t.duration(k).as_millis())))
+            c = c.push(t.text(
+                "body",
+                self.i18n.t(
+                    "motion-ms",
+                    &[
+                        ("key", Arg::S(k.to_string())),
+                        (
+                            "value",
+                            Arg::S(self.i18n.n(t.duration(k).as_millis() as f64, 0)),
+                        ),
+                    ],
+                ),
+            ))
         }
         c = c
             .push(t.text(
                 "caption",
                 if reduced() {
-                    "Уменьшение движения включено"
+                    self.tr("motion-reduced-motion-on")
                 } else {
-                    "Уменьшение движения выключено"
+                    self.tr("motion-reduced-motion-off")
                 },
             ))
             .push(press(
                 t,
                 "popup",
-                t.text("strong", "Открыть / закрыть"),
+                t.text("strong", self.tr("motion-open-or-close")),
                 Glow,
                 Some(Msg::Popup),
             ));
@@ -35,7 +48,11 @@ impl Gallery {
                 ((1. - a) * t.n("motion.shift") * px).round() / px
             };
             let mut pop = iced::widget::column![].spacing(10);
-            for label in ["Таймер", "Погода", "Календарь"] {
+            for label in [
+                self.tr("motion-timer"),
+                self.tr("motion-weather"),
+                self.tr("motion-calendar"),
+            ] {
                 pop = pop.push(
                     t.text("body", label)
                         .class(Some(t.c("text.primary").scale_alpha(a))),

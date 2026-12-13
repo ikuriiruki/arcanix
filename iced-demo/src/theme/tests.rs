@@ -24,7 +24,7 @@ fn bad_ref() {
     v["tokens"]["accent"] = json!({"ref":"selection","alpha":1});
     assert!(parse(&v.to_string()).is_err());
 }
-fn patched(change: impl FnOnce(&mut Value)) -> Result<ThemeFile, String> {
+fn patched(change: impl FnOnce(&mut Value)) -> Result<ThemeFile, Diagnostic> {
     let mut raw: Value = serde_json::from_str(DEFAULT_JSON).unwrap();
     change(&mut raw);
     parse(&raw.to_string())
@@ -222,7 +222,7 @@ fn library_chain() {
     let (l, e) = Library::scan(&[d.path().into()]);
     assert!(e.is_empty());
     assert_eq!(l.load("b").file.id(), "a");
-    assert!(l.load("c").errors[0].contains("Цикл"));
+    assert!(l.load("c").errors[0].kind == DiagKind::ThemeCycle);
     assert_eq!(l.load("missing").file.id(), "arcanix");
 }
 #[test]
@@ -337,7 +337,7 @@ fn theme_regressions() {
     for (token, key) in [("radius.control", "roundness"), ("accent", "accent")] {
         assert_eq!(
             free(base(), token).unwrap_err(),
-            format!("change it through field {key}")
+            Diagnostic::new(DiagKind::TokenNotFree).arg("owner", key)
         )
     }
     let p = patch(
@@ -373,7 +373,7 @@ fn library_assets_and_chain() {
     let (l, e) = Library::scan(&[d.into()]);
     assert!(e.is_empty());
     let x = l.load("b");
-    assert!(x.errors[0].contains("timer"));
+    assert!(x.errors[0].to_string().contains("timer"));
     assert_eq!(x.file.tokens["menu.ring"], 72);
     assert_eq!(x.file.tokens["menu.arc"], 90);
     assert_eq!(x.assets.icons["timer"].folder, d.join("a"));
@@ -467,7 +467,8 @@ fn review_merge() {
         assert!(
             merge(base(), &patch(json!({"tokens":{(k):v}})))
                 .unwrap_err()
-                .contains(&format!("through field {owner}"))
+                .args
+                .contains(&("owner", owner.into()))
         )
     }
     for options in [
@@ -511,7 +512,7 @@ fn folder_limit_and_self_cycle() {
         let a = Library::scan(&[d.path().into()]).0.load("x");
         assert!(!a.errors.is_empty());
         if parent == "x" {
-            assert!(a.errors[0].contains("x → x"))
+            assert!(a.errors[0].to_string().contains("x → x"))
         } else {
             assert_eq!(a.file.id(), parent)
         }
@@ -553,9 +554,9 @@ fn draft_font_not_interned() {
     )
 }
 #[test]
-fn russian_errors() {
+fn structured_errors() {
     let e = merge(base(), &patch(serde_json::json!({"extends":"missing"}))).unwrap_err();
-    assert!(e.contains("родител") && e.contains("missing"))
+    assert!(e.kind == DiagKind::ParentMismatch && e.args[0].1 == "missing")
 }
 #[test]
 fn restricted_codecs() {
@@ -617,4 +618,48 @@ fn fifo_rejected() {
             .success()
     );
     assert!(read_bounded(d.path(), "pipe", 16, &mut Budget::new()).is_err())
+}
+#[test]
+fn settings_language_roundtrip() {
+    let d = tempfile::tempdir().unwrap();
+    assert_eq!(crate::settings_store::load_at(d.path()), "system");
+    let path = d.path().join("settings.json");
+    std::fs::write(&path, r#"{"unknown":17}"#).unwrap();
+    crate::settings_store::save_at(d.path(), "ru").unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()["unknown"],
+        17
+    );
+    assert_eq!(crate::settings_store::load_at(d.path()), "ru");
+}
+#[test]
+fn diag_kinds_for_existing_errors() {
+    assert_eq!(valid_id("..").unwrap_err().kind, DiagKind::ThemeInvalidId);
+    assert_eq!(
+        Library::scan(&[]).0.load("missing").errors[0].kind,
+        DiagKind::ThemeUnknownParent
+    );
+}
+
+#[test]
+fn label_id_patch_rules() {
+    for (change, want) in [
+        (
+            serde_json::json!({"key":"accent","label":"field-accent"}),
+            None,
+        ),
+        (
+            serde_json::json!({"key":"accent","labelId":"other-id"}),
+            Some("other-id"),
+        ),
+    ] {
+        let f = merge(base(), &patch(serde_json::json!({"fields":[change]}))).unwrap();
+        let accent = f.fields().iter().find(|f| f.key == "accent").unwrap();
+        assert_eq!(accent.label_id.as_deref(), want);
+        if want.is_some() {
+            assert_eq!(accent.label, base().fields()[0].label)
+        } else {
+            assert_eq!(accent.label, "field-accent")
+        }
+    }
 }

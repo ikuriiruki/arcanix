@@ -15,43 +15,64 @@ type Branch = &'static [(&'static str, &'static [&'static str])];
 /// of those unfold a third ring.
 const MENU: [(&str, Branch); 8] = [
     (
-        "Таймер",
-        &[("Секунды", &[]), ("Отсчёт", &[]), ("Помодоро", &[])],
-    ),
-    (
-        "Погода",
-        &[("Сейчас", &[]), ("Завтра", &[]), ("Неделя", &[])],
-    ),
-    (
-        "Музыка",
+        "menu-timer",
         &[
-            ("Играть", &[]),
-            ("Списки", &["Любимое", "Недавнее", "Радио"]),
-            ("Звук", &[]),
+            ("menu-seconds", &[]),
+            ("menu-countdown", &[]),
+            ("menu-pomodoro", &[]),
         ],
     ),
     (
-        "Файлы",
+        "menu-weather",
         &[
-            ("Недавние", &[]),
-            ("Загрузки", &[]),
-            ("Облако", &["Синхр.", "Общие"]),
+            ("menu-now", &[]),
+            ("menu-tomorrow", &[]),
+            ("menu-week", &[]),
         ],
     ),
     (
-        "Настройки",
+        "menu-music",
         &[
-            ("Экран", &[]),
-            ("Звук", &[]),
-            ("Сеть", &["Wi-Fi", "BT", "VPN"]),
-            ("Тема", &[]),
+            ("menu-play", &[]),
+            (
+                "menu-playlists",
+                &["menu-favourites", "menu-recent", "menu-radio"],
+            ),
+            ("menu-audio", &[]),
         ],
     ),
-    ("Питание", &[("Сон", &[]), ("Рестарт", &[]), ("Выкл.", &[])]),
-    ("Поиск", &[("Файлы", &[]), ("Прил.", &[]), ("Веб", &[])]),
     (
-        "Календарь",
-        &[("Сегодня", &[]), ("Неделя", &[]), ("Месяц", &[])],
+        "menu-files",
+        &[
+            ("menu-recent-files", &[]),
+            ("menu-downloads", &[]),
+            ("menu-cloud", &["menu-sync", "menu-shared"]),
+        ],
+    ),
+    (
+        "menu-settings",
+        &[
+            ("menu-display", &[]),
+            ("menu-audio", &[]),
+            ("menu-network", &["Wi-Fi", "BT", "VPN"]),
+            ("menu-theme", &[]),
+        ],
+    ),
+    (
+        "menu-power",
+        &[
+            ("menu-sleep", &[]),
+            ("menu-restart", &[]),
+            ("menu-off", &[]),
+        ],
+    ),
+    (
+        "menu-search",
+        &[("menu-files", &[]), ("menu-apps", &[]), ("menu-web", &[])],
+    ),
+    (
+        "menu-calendar",
+        &[("menu-today", &[]), ("menu-week", &[]), ("menu-month", &[])],
     ),
 ];
 /// Flattened [`MENU`]; the first-level items are ids 0..8.
@@ -233,7 +254,7 @@ impl Wheel {
                     if on { 1. } else { 0. },
                     now,
                     t,
-                    if on { "enter" } else { "exit" },
+                    if on { "enter" } else { "exit" }, // i18n-ignore: Internal identifier or build setting.
                     true,
                 );
                 self.pressed = None;
@@ -269,7 +290,7 @@ impl Wheel {
                 on(unfold),
                 now,
                 t,
-                if unfold { "enter" } else { "exit" },
+                if unfold { "enter" } else { "exit" }, // i18n-ignore: Internal identifier or build setting.
                 true,
             )
         }
@@ -287,11 +308,11 @@ impl Wheel {
             self.ring[i].delay(wait)
         }
     }
-    pub fn view(&self, t: &ArcanixTheme) -> El<'_> {
-        self.scaled_view(t, 1.)
+    pub fn view<'a>(&'a self, t: &ArcanixTheme, l: &'a Localiser) -> El<'a> {
+        self.scaled_view(t, 1., l)
     }
-    pub fn scaled_view(&self, t: &ArcanixTheme, scale: f32) -> El<'_> {
-        let canvas = canvas::Canvas::new(Drawing(self, t.clone()))
+    pub fn scaled_view<'a>(&'a self, t: &ArcanixTheme, scale: f32, l: &'a Localiser) -> El<'a> {
+        let canvas = canvas::Canvas::new(Drawing(self, t.clone(), l))
             .width(Fill)
             .height(scale * (2. * (band(t, 2).1 + t.n("menu.pop")) + 8.));
         let el: El = if self.open.to == 0. {
@@ -304,15 +325,15 @@ impl Wheel {
             row![
                 press(
                     t,
-                    "open",
-                    t.text("strong", "Открыть"),
+                    "open", // i18n-ignore: Internal identifier or build setting.
+                    t.text("strong", l.t("menu-open", &[])),
                     Glow,
                     Some(Msg::Menu(Action::Open(true)))
                 ),
                 press(
                     t,
-                    "hide",
-                    t.text("strong", "Закрыть"),
+                    "hide", // i18n-ignore: Internal identifier or build setting.
+                    t.text("strong", l.t("menu-close", &[])),
                     Secondary,
                     Some(Msg::Menu(Action::Open(false)))
                 )
@@ -377,7 +398,7 @@ fn sector(
         p.close()
     })
 }
-struct Drawing<'a>(&'a Wheel, ArcanixTheme);
+struct Drawing<'a>(&'a Wheel, ArcanixTheme, &'a Localiser);
 impl canvas::Program<Msg, ArcanixTheme> for Drawing<'_> {
     type State = ();
     fn update(
@@ -451,7 +472,7 @@ impl canvas::Program<Msg, ArcanixTheme> for Drawing<'_> {
         };
         let text = |f: &mut Frame, p: Point, s: &str, role: &str, c: iced::Color| {
             f.fill_text(canvas::Text {
-                content: s.into(),
+                content: self.2.t(s, &[]),
                 position: p,
                 align_x: iced::alignment::Horizontal::Center.into(),
                 align_y: iced::alignment::Vertical::Center,
@@ -674,9 +695,9 @@ impl canvas::Program<Msg, ArcanixTheme> for Drawing<'_> {
             &mut f,
             at(24.),
             if i == w.selected {
-                "выбрано"
+                "menu-selected"
             } else {
-                "Enter — выбрать"
+                "menu-enter-to-select"
             },
             "caption",
             t.c("text.secondary").scale_alpha(a),
@@ -706,7 +727,7 @@ mod tests {
         // just past the outer edge, where a hovered sector pops out to
         assert_eq!(at(400., 400. - 179.), Some(0));
         // the selected item's ring is unfolded at rest
-        assert_eq!(label(at(400., 185.)), Some("Отсчёт"));
+        assert_eq!(label(at(400., 185.)), Some("menu-countdown"));
         assert_eq!(at(400., 40.), None);
     }
     #[test]
@@ -717,13 +738,13 @@ mod tests {
         let east = |w: &Wheel, r: f32| w.hit(Point::new(400. + r, 400.), b, &t);
         let (two, three) = (mid(&t, 1), mid(&t, 2));
         // a folded ring's band falls through to the sector beneath it
-        assert_eq!(label(east(&w, two)), Some("Музыка"));
+        assert_eq!(label(east(&w, two)), Some("menu-music"));
         w.update(Action::Hover(Some(2)), &t);
         let lists = east(&w, two);
-        assert_eq!(label(lists), Some("Списки"));
-        assert_eq!(label(east(&w, three)), Some("Списки"));
+        assert_eq!(label(lists), Some("menu-playlists"));
+        assert_eq!(label(east(&w, three)), Some("menu-playlists"));
         w.update(Action::Hover(lists), &t);
-        assert_eq!(label(east(&w, three)), Some("Недавнее"));
+        assert_eq!(label(east(&w, three)), Some("menu-recent"));
         // Музыка stays unfolded under its open child; outside both arcs the
         // cursor lands on the first ring
         assert_eq!(w.ring[2].to, 1.);

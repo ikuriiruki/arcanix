@@ -1,3 +1,23 @@
+#[cfg(not(test))]
+use orbit_settings::settings_store;
+#[cfg(test)]
+mod settings_store {
+    use orbit_settings::{settings_store as store, theme::Diagnostic};
+    thread_local! {pub static ROOT:tempfile::TempDir=tempfile::tempdir().unwrap();}
+    pub fn config_root() -> Option<std::path::PathBuf> {
+        Some(ROOT.with(|r| r.path().to_owned()))
+    }
+    pub fn load_language() -> String {
+        store::load_at(&config_root().unwrap())
+    }
+    pub fn save_language(t: &str) -> Result<(), Diagnostic> {
+        store::save_at(&config_root().unwrap(), t)
+    }
+}
+fn gallery_dir() -> Option<std::path::PathBuf> {
+    Some(settings_store::config_root()?.join("themes"))
+}
+use orbit_settings::i18n::{Arg, Localiser, PackSet};
 mod appearance;
 mod controls;
 mod debug;
@@ -23,19 +43,10 @@ mod focus;
 mod menu;
 type El<'a> = Element<'a, Msg, ArcanixTheme>;
 mod editor;
-const PAGE_EDITOR: usize = 5;
-const PAGE_DEBUG: usize = 6;
-const PAGES: [(&str, Icon); 7] = [
-    ("Основы", Icon::Palette),
-    ("Элементы", Icon::Controls),
-    ("Круговое меню", Icon::Menu),
-    ("Примеры экранов", Icon::Window),
-    ("Анимации", Icon::Play),
-    ("Редактор", Icon::Settings),
-    ("Отладка", Icon::Activity),
-];
+use orbit_settings::theme::gallery::*;
 #[derive(Debug, Clone)]
 enum Msg {
+    Language(String),
     Edit(editor::Action),
     FontReady(u64, bool),
     #[cfg(feature = "theme-diagnostics")]
@@ -74,6 +85,9 @@ enum Msg {
     Noop,
 }
 struct Gallery {
+    i18n: Localiser,
+    language: String,
+    warning: Option<Diagnostic>,
     library: Library,
     editor: editor::State,
     #[cfg(feature = "theme-diagnostics")]
@@ -102,15 +116,23 @@ struct Gallery {
 }
 impl Default for Gallery {
     fn default() -> Self {
-        let (library, mut errors) = Library::scan(&user_dir().into_iter().collect::<Vec<_>>());
+        let (library, mut errors) = Library::scan(&gallery_dir().into_iter().collect::<Vec<_>>());
         let id = std::env::args()
             .skip_while(|s| s != "--theme")
             .nth(1)
             .unwrap_or_else(|| "arcanix".into());
         let loaded = library.load(&id);
         errors.extend(loaded.errors.clone());
+        let language = settings_store::load_language();
+        let i18n = Self::localise(&language);
+        let language = i18n
+            .choices
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&language.replace('_', "-")))
+            .map(|(k, _)| k.clone())
+            .unwrap_or_else(|| "system".into());
         for e in &errors {
-            eprintln!("{e}")
+            eprintln!("{}", i18n.diag(e))
         }
         let theme = ArcanixTheme::from_loaded(&loaded, Default::default()).unwrap();
         #[cfg(feature = "theme-diagnostics")]
@@ -125,7 +147,10 @@ impl Default for Gallery {
         };
         let accent = theme.value("accent").as_str().unwrap().to_string();
         Self {
-            editor: editor::State::new(&theme, errors),
+            language,
+            warning: None,
+            editor: editor::State::new(&theme, errors, i18n.t("editor-new-name", &[])),
+            i18n,
             library,
             theme,
             win: None,
@@ -157,7 +182,7 @@ fn main() -> iced::Result {
     #[cfg(all(windows, feature = "gpu"))]
     // SAFETY: this is the first action of single-threaded main, before iced starts workers.
     unsafe {
-        std::env::set_var("WGPU_DX12_PRESENTATION_SYSTEM", "Visual");
+        std::env::set_var("WGPU_DX12_PRESENTATION_SYSTEM", "Visual"); // i18n-ignore: Internal identifier or build setting.
         // With Vulkan compiled in, wgpu's default order picks it over DX12. Keep
         // DX12 the default; WGPU_BACKEND=vulkan still opts in.
         if std::env::var_os("WGPU_BACKEND").is_none() {
@@ -173,7 +198,7 @@ fn main() -> iced::Result {
         Gallery::update,
         Gallery::view,
     )
-    .title("Arcanix · Витрина")
+    .title(Gallery::title)
     .theme(|g: &Gallery| g.active_theme());
     let app = fonts.into_iter().fold(app, |app, f| app.font(f));
     FONTS
@@ -196,6 +221,29 @@ fn main() -> iced::Result {
         .run()
 }
 impl Gallery {
+    fn title(&self) -> String {
+        self.tr("window-title")
+    }
+    fn localise(tag: &str) -> Localiser {
+        Localiser::new(
+            tag,
+            &if cfg!(test) {
+                vec!["en".into()]
+            } else {
+                sys_locale::get_locales().collect::<Vec<_>>()
+            },
+            &settings_store::config_root()
+                .map(|r| PackSet::scan(&r.join("languages")))
+                .unwrap_or_default(),
+        )
+    }
+    fn switch_language(&mut self, tag: &str) {
+        self.i18n = Self::localise(tag);
+        self.language = tag.into()
+    }
+    fn tr(&self, id: &str) -> String {
+        self.i18n.t(id, &[])
+    }
     fn active_theme(&self) -> ArcanixTheme {
         if self.dialog.is_some() {
             self.theme.dialog_theme()
@@ -330,6 +378,10 @@ impl Gallery {
             return Task::none();
         }
         match m {
+            Msg::Language(tag) => {
+                self.switch_language(&tag);
+                self.warning = settings_store::save_language(&tag).err()
+            }
             Msg::Edit(a) => return self.edit(a),
             Msg::FontReady(id, ok) => self.editor.ready(id, ok),
             Msg::Open(id) => {
@@ -362,13 +414,13 @@ impl Gallery {
             Msg::Dialog => {
                 self.keyboard = None;
                 self.dialog = Some(false);
-                return operation::focus("cancel");
+                return operation::focus("cancel"); // i18n-ignore: Internal identifier or build setting.
             }
             Msg::Agree => self.dialog = self.dialog.map(|x| !x),
             Msg::Confirm if self.dialog != Some(true) => {}
             Msg::Confirm | Msg::Cancel | Msg::Key(Named::Escape) if self.dialog.is_some() => {
                 self.dialog = None;
-                return operation::focus("show");
+                return operation::focus("show"); // i18n-ignore: Internal identifier or build setting.
             }
             Msg::Drag => {
                 if let Some(w) = self.win {
@@ -419,7 +471,7 @@ impl Gallery {
             Msg::Stress => self.debug.stress = !self.debug.stress,
             Msg::Frame => {
                 if let Some(v) = self.popup_next.take() {
-                    let kind = if v == 1. { "enter" } else { "exit" };
+                    let kind = if v == 1. { "enter" } else { "exit" }; // i18n-ignore: Internal identifier or build setting.
                     self.popup.target(v, self.clock, &self.theme, kind, true)
                 }
             }
@@ -452,7 +504,7 @@ impl Gallery {
             container(
                 row![
                     t.icon(Icon::Menu, 24., t.c("accent")),
-                    t.text("strong", "Arcanix  ·  Витрина")
+                    t.text("strong", self.tr("window-title"))
                 ]
                 .spacing(12)
                 .align_y(Center),
@@ -464,23 +516,31 @@ impl Gallery {
         .on_press(Msg::Drag);
         let header = row![
             title,
-            press(
-                t,
-                "min",
-                t.icon(Icon::Minimize, 18., t.c("text.primary")),
-                Ghost,
-                Some(Msg::Min)
+            iced::widget::tooltip(
+                press(
+                    t,
+                    "min",
+                    t.icon(Icon::Minimize, 18., t.c("text.primary")),
+                    Ghost,
+                    Some(Msg::Min)
+                ),
+                t.text("caption", self.tr("window-minimise")),
+                iced::widget::tooltip::Position::Bottom
             ),
-            press(
-                t,
-                "close",
-                t.icon(Icon::Close, 18., t.c("text.primary")),
-                Ghost,
-                Some(Msg::Close)
+            iced::widget::tooltip(
+                press(
+                    t,
+                    "close", // i18n-ignore: Internal identifier or build setting.
+                    t.icon(Icon::Close, 18., t.c("text.primary")),
+                    Ghost,
+                    Some(Msg::Close)
+                ),
+                t.text("caption", self.tr("window-close")),
+                iced::widget::tooltip::Position::Bottom
             )
         ]
         .align_y(Center);
-        let mut nav = column![].width(204).spacing(6);
+        let mut nav = column![].width(NAV_WIDTH).spacing(6);
         for (i, (label, icon)) in PAGES.iter().enumerate() {
             nav = nav.push(press(
                 t,
@@ -495,7 +555,7 @@ impl Gallery {
                             "text.secondary"
                         })
                     ),
-                    t.text("body", *label)
+                    t.text("body", self.tr(label))
                 ]
                 .spacing(10)
                 .align_y(Center)
@@ -507,7 +567,7 @@ impl Gallery {
         let section = match self.page {
             0 => self.foundations(t),
             1 => self.controls(t),
-            2 => self.menu.view(t),
+            2 => self.menu.view(t, &self.i18n),
             3 => self.examples(t),
             4 => self.motion(),
             PAGE_EDITOR => self.editor_view(),
@@ -515,12 +575,12 @@ impl Gallery {
         };
         let center = scrollable(
             column![
-                t.text("display", PAGES[self.page].0),
+                t.text("display", self.tr(PAGES[self.page].0)),
                 section,
                 Space::new().height(22)
             ]
             .spacing(20)
-            .padding(10),
+            .padding(CONTENT_PAD),
         )
         .width(Fill)
         .height(Fill)
@@ -537,12 +597,12 @@ impl Gallery {
                         El::from(
                             scrollable(self.panel(t, 0))
                                 .id("sidebar")
-                                .width(350)
+                                .width(SIDEBAR_WIDTH)
                                 .height(Fill),
                         )
                     }
                 ]
-                .spacing(18)
+                .spacing(GAP)
             ]
             .spacing(16),
         )

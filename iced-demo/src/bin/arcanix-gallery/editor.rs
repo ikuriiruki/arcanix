@@ -8,7 +8,7 @@ struct PreviewCache {
     generation: u64,
     parent: Loaded,
     assets: std::sync::Arc<Assets>,
-    warnings: Vec<String>,
+    warnings: Vec<Diagnostic>,
     backgrounds: std::collections::BTreeMap<String, Background>,
 }
 pub struct State {
@@ -25,7 +25,7 @@ pub struct State {
     pub origin: Option<PathBuf>, /* folder it was opened from */
     pub group: Group,
     pub preview: Preview,
-    pub error: Option<String>,
+    pub error: Option<Diagnostic>,
     pub dir: Option<PathBuf>,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -67,15 +67,13 @@ pub enum Action {
     Export(String),
 }
 
-type Result<T> = std::result::Result<T, String>;
-fn fresh(parent: &str) -> ThemePatch {
-    serde_json::from_value(
-        json!({"id":"my-theme","name":"My theme","formatVersion":2,"extends":parent}),
-    )
-    .unwrap()
+type Result<T> = std::result::Result<T, Diagnostic>;
+fn fresh(parent: &str, name: &str) -> ThemePatch {
+    serde_json::from_value(json!({"id":"my-theme","name":name,"formatVersion":2,"extends":parent}))
+        .unwrap()
 }
 impl State {
-    pub fn new(t: &ArcanixTheme, errors: Vec<String>) -> Self {
+    pub fn new(t: &ArcanixTheme, errors: Vec<Diagnostic>, default_name: String) -> Self {
         Self {
             cache: None,
             rendered: t.clone(),
@@ -83,12 +81,12 @@ impl State {
             generation: 0,
             selected: 0,
             picker: None,
-            patch: fresh(t.file().id()),
+            patch: fresh(t.file().id(), &default_name),
             origin: None,
-            dir: user_dir(),
+            dir: gallery_dir(),
             group: Group::Colors,
             preview: Preview::Foundations,
-            error: (!errors.is_empty()).then(|| errors.join(" / ")),
+            error: errors.into_iter().next(),
             path: String::new(),
             draft: Default::default(),
             wheel: Default::default(),
@@ -134,7 +132,7 @@ impl State {
             if a.default.as_ref().is_some_and(|v| same(v, &f.default)) {
                 a.default = None
             }
-            if a.label.as_ref() == Some(&f.label) {
+            if f.label_id.is_none() && a.label.as_ref() == Some(&f.label) {
                 a.label = None
             }
             if serde_json::to_value(&a.presets).unwrap()
@@ -145,27 +143,31 @@ impl State {
             if let Some(opts) = &mut a.options {
                 opts.retain(|k, o| {
                     if let Some(old) = f.options.iter().find(|x| x.value == *k) {
-                        if o.label.as_ref() == Some(&old.label) {
+                        if old.label_id.is_none() && o.label.as_ref() == Some(&old.label) {
                             o.label = None
                         }
                         if o.tokens.as_ref() == Some(&old.tokens) {
                             o.tokens = None
                         }
                     }
-                    o.label.is_some() || o.tokens.is_some()
+                    o.label_id.is_some() || o.label.is_some() || o.tokens.is_some()
                 });
                 if opts.is_empty() {
                     a.options = None
                 }
             }
-            a.default.is_some() || a.presets.is_some() || a.options.is_some() || a.label.is_some()
+            a.default.is_some()
+                || a.presets.is_some()
+                || a.options.is_some()
+                || a.label_id.is_some()
+                || a.label.is_some()
         });
         p
     }
     fn preview(&mut self, l: &Library, reload: bool) -> Result<ArcanixTheme> {
         let mut p = self.patch.clone();
         p.id = "preview".into();
-        p.name = "Preview".into();
+        p.name = "Preview".into(); // i18n-ignore: Internal identifier or build setting.
         let new_parent = self
             .cache
             .as_ref()
@@ -210,11 +212,16 @@ impl State {
         };
         let c = self.cache.as_ref().unwrap();
         if !c.warnings.is_empty() {
-            self.error = Some(c.warnings.join(" / "))
+            self.error = c.warnings.first().cloned()
         }
         ArcanixTheme::with_assets(file, c.assets.clone(), Default::default())
     }
-    pub fn update(&mut self, a: Action, l: &mut Library) -> Option<ArcanixTheme> {
+    pub fn update(
+        &mut self,
+        a: Action,
+        l: &mut Library,
+        locale: &Localiser,
+    ) -> Option<ArcanixTheme> {
         let refresh = !matches!(
             a,
             Action::Picker(_)
@@ -233,7 +240,7 @@ impl State {
             Action::Open(_) | Action::New(_) | Action::Import(_) | Action::Save
         );
         self.error = None;
-        let result = self.act(a, l).and_then(|_| {
+        let result = self.act(a, l, locale).and_then(|_| {
             if refresh {
                 self.preview(l, reload || image_paths(&old) != image_paths(&self.patch))
                     .map(Some)
@@ -246,13 +253,12 @@ impl State {
             Err(e) => {
                 self.patch = old;
                 self.origin = origin;
-                self.error =
-                    Some(e.replace("change it through field ", "Измените значение через поле "));
+                self.error = Some(e);
                 None
             }
         }
     }
-    fn act(&mut self, a: Action, l: &mut Library) -> Result<()> {
+    fn act(&mut self, a: Action, l: &mut Library, locale: &Localiser) -> Result<()> {
         use Action::*;
         match a {
             Picker(k) => {
@@ -278,30 +284,33 @@ impl State {
                     f.key = k;
                     f.default = Some(json!(value));
                     self.draft.remove("field-accent");
-                    return self.act(Field(f), l);
+                    return self.act(Field(f), l, locale);
                 }
                 if a != 255 {
                     value.push_str(&format!("{a:02X}"))
                 }
                 self.draft.remove(&k);
-                return self.act(Set(k, json!(value)), l);
+                return self.act(Set(k, json!(value)), l, locale);
             }
             Select(i) => self.selected = i,
             Path(s) => self.path = s,
             Draft(k, v, a) => {
                 self.draft.insert(k, v);
-                return self.act(*a, l);
+                return self.act(*a, l, locale);
             }
             New(id) => {
-                self.patch = fresh(&id);
+                self.patch = fresh(&id, &locale.t("editor-new-name", &[]));
                 self.origin = None;
                 self.draft.clear()
             }
             Open(id) => {
                 if BUILTIN.contains(&id.as_str()) {
-                    return self.act(New(id), l);
+                    return self.act(New(id), l, locale);
                 }
-                self.patch = l.patch(&id).ok_or("Тема не найдена")?.clone();
+                self.patch = l
+                    .patch(&id)
+                    .ok_or(Diagnostic::new(DiagKind::MissingTheme))?
+                    .clone();
                 self.origin = l.folder(&id).map(std::path::Path::to_owned);
                 self.draft.clear()
             }
@@ -338,7 +347,10 @@ impl State {
                 }
             }
             Import(path) => {
-                let dir = self.dir.as_ref().ok_or("Не найдена папка тем")?;
+                let dir = self
+                    .dir
+                    .as_ref()
+                    .ok_or(Diagnostic::new(DiagKind::MissingDirectory))?;
                 let imported = import_chain(std::path::Path::new(&path), dir)?;
                 self.origin = Some(dir.join(&imported.id));
                 self.patch = imported;
@@ -353,11 +365,11 @@ impl State {
                 let mut seen = std::collections::HashSet::new();
                 while !BUILTIN.contains(&ancestor) {
                     if ancestor == p.id || !seen.insert(ancestor) {
-                        return Err("Темы ссылаются друг на друга".into());
+                        return Err(Diagnostic::new(DiagKind::Cycle));
                     }
                     ancestor = &l
                         .patch(ancestor)
-                        .ok_or("Не найдена родительская тема")?
+                        .ok_or(Diagnostic::new(DiagKind::ParentTheme))?
                         .extends;
                 }
                 let mut parent = l.load(&p.extends);
@@ -372,8 +384,10 @@ impl State {
                     let mut ancestors = vec![];
                     let mut id = p.extends.as_str();
                     while !BUILTIN.contains(&id) {
-                        let patch = l.patch(id).ok_or("Родитель не найден")?;
-                        let folder = l.folder(id).ok_or("Не найдена папка родителя")?;
+                        let patch = l.patch(id).ok_or(Diagnostic::new(DiagKind::Parent))?;
+                        let folder = l
+                            .folder(id)
+                            .ok_or(Diagnostic::new(DiagKind::MissingFolder))?;
                         let mut loaded = l.load(&patch.extends);
                         let data = capture(&mut loaded, patch, folder, false)?;
                         ancestors.push((patch, data));
@@ -384,7 +398,7 @@ impl State {
                             .next()
                             .is_some_and(|s| s.eq_ignore_ascii_case("parents"))
                     }) {
-                        return Err("Папка parents предназначена для родительских тем".into());
+                        return Err(Diagnostic::new(DiagKind::ReservedFolder));
                     }
                     write(&p, files, &dst, false)?;
                     if !ancestors.is_empty() {
@@ -396,7 +410,10 @@ impl State {
                     }
                     return Ok(());
                 }
-                let dir = self.dir.as_ref().ok_or("Не найдена папка тем")?;
+                let dir = self
+                    .dir
+                    .as_ref()
+                    .ok_or(Diagnostic::new(DiagKind::MissingDirectory))?;
                 fs::create_dir_all(dir).map_err(err)?;
                 plain(dir)?;
                 let dst = dir.join(&p.id);
@@ -409,8 +426,8 @@ impl State {
         Ok(())
     }
 }
-fn err(e: impl std::fmt::Display) -> String {
-    format!("Не удалось записать тему. Проверьте путь, наличие папки и права доступа ({e})")
+fn err(e: impl std::fmt::Display) -> Diagnostic {
+    Diagnostic::new(DiagKind::SaveRefused).detail(e)
 }
 fn write(
     p: &ThemePatch,
@@ -420,10 +437,10 @@ fn write(
 ) -> Result<()> {
     let data = serde_json::to_vec_pretty(p).map_err(err)?;
     if data.len() as u64 > THEME_LIMIT {
-        return Err("Тема превышает допустимый размер".into());
+        return Err(Diagnostic::new(DiagKind::ThemeTooLarge));
     }
     if files.values().map(Vec::len).sum::<usize>() + data.len() > TOTAL_LIMIT as usize {
-        return Err("Тема превышает допустимый размер".into());
+        return Err(Diagnostic::new(DiagKind::ThemeTooLarge));
     }
     let target = dst.join("theme.json");
     if replace {
@@ -431,7 +448,7 @@ fn write(
         plain(&target)?;
         let old = target.metadata().map_err(err)?.len();
         if folder_budget(dst)?.saturating_sub(old) + data.len() as u64 > TOTAL_LIMIT {
-            return Err("Тема превышает допустимый размер".into());
+            return Err(Diagnostic::new(DiagKind::ThemeTooLarge));
         }
     } else {
         fs::create_dir(dst).map_err(err)?;
@@ -474,7 +491,7 @@ impl State {
             return;
         }
         if !ok {
-            self.error = Some("Не удалось подключить шрифт".into());
+            self.error = Some(Diagnostic::new(DiagKind::FontLoad));
             self.pending = None;
             return;
         }
@@ -492,10 +509,11 @@ impl State {
             .into()
     }
 }
-fn button(t: &ArcanixTheme, label: &str, a: Action) -> El<'static> {
+fn button(t: &ArcanixTheme, label: impl Into<String>, a: Action) -> El<'static> {
+    let label = label.into();
     press(
         t,
-        format!("editor-{label}-{a:?}"),
+        format!("editor-{a:?}"),
         t.text("body", label.to_owned()),
         Secondary,
         Some(Msg::Edit(a)),
@@ -504,7 +522,7 @@ fn button(t: &ArcanixTheme, label: &str, a: Action) -> El<'static> {
 impl Gallery {
     pub fn edit(&mut self, a: Action) -> Task<Msg> {
         let s = &mut self.editor;
-        let Some(t) = s.update(a, &mut self.library) else {
+        let Some(t) = s.update(a, &mut self.library, &self.i18n) else {
             return Task::none();
         };
         if let Some((pending, _)) = &mut s.pending
@@ -534,40 +552,58 @@ impl Gallery {
         let t = &self.theme;
         let p = &s.patch;
         let edited = &s.rendered;
+        let labels = self.i18n.with_theme(&edited.assets);
         let ids = self.library.ids();
         let i = s.selected.min(ids.len() - 1);
         let id = ids[i].to_owned();
         let count = ids.len();
         let mut top = iced::widget::column![
             row![
-                button(t, "<", Action::Select((i + count - 1) % count)),
+                iced::widget::tooltip(
+                    button(t, "<", Action::Select((i + count - 1) % count)),
+                    t.text("caption", self.tr("editor-previous")),
+                    iced::widget::tooltip::Position::Top
+                ),
                 t.text("strong", id.clone()),
-                button(t, ">", Action::Select((i + 1) % count)),
-                button(t, "Открыть", Action::Open(id.clone())),
-                button(t, "Создать на основе", Action::New(id)),
-                t.text("caption", format!("База · {}", p.extends))
+                iced::widget::tooltip(
+                    button(t, ">", Action::Select((i + 1) % count)),
+                    t.text("caption", self.tr("editor-next")),
+                    iced::widget::tooltip::Position::Top
+                ),
+                button(t, self.tr("editor-open"), Action::Open(id.clone())),
+                button(t, self.tr("editor-create-based-on"), Action::New(id)),
+                t.text(
+                    "caption",
+                    self.i18n
+                        .t("editor-base", &[("first", Arg::S(p.extends.clone()))])
+                )
             ]
             .spacing(6)
             .align_y(Center),
             row![
                 text_input("id", &p.id).on_input(|v| Msg::Edit(Action::Id(v))),
-                text_input("Название", &p.name).on_input(|v| Msg::Edit(Action::Name(v))),
-                button(t, "Сохранить", Action::Save)
+                text_input(&self.tr("editor-name"), &p.name)
+                    .on_input(|v| Msg::Edit(Action::Name(v))),
+                button(t, self.tr("editor-save"), Action::Save)
             ]
             .spacing(8),
             row![
-                text_input("Папка", &s.path).on_input(|v| Msg::Edit(Action::Path(v))),
-                button(t, "Импорт", Action::Import(s.path.clone())),
-                button(t, "Экспорт", Action::Export(s.path.clone()))
+                text_input(&self.tr("editor-folder"), &s.path)
+                    .on_input(|v| Msg::Edit(Action::Path(v))),
+                button(t, self.tr("editor-import"), Action::Import(s.path.clone())),
+                button(t, self.tr("editor-export"), Action::Export(s.path.clone()))
             ]
             .spacing(8)
         ]
         .spacing(8);
         if let Some(e) = &s.error {
-            top = top.push(t.text("body", e.clone()).class(Some(t.c("level.critical"))))
+            top = top.push(
+                t.text("body", self.i18n.diag(e))
+                    .class(Some(t.c("level.critical"))),
+            )
         }
-        let mut left = iced::widget::column![].width(340).spacing(10);
-        for chunk in GROUPS.chunks(3) {
+        let mut left = iced::widget::column![].width(EDITOR_LEFT).spacing(10);
+        for chunk in GROUPS.chunks(EDITOR_GROUPS) {
             let mut r = row![].spacing(4);
             for &g in chunk {
                 r = r.push(press(
@@ -576,12 +612,12 @@ impl Gallery {
                     t.text(
                         "body",
                         match g {
-                            Group::Colors => "Цвета",
-                            Group::Type => "Шрифты",
-                            Group::Shapes => "Формы",
-                            Group::Motion => "Анимация",
-                            Group::Menu => "Меню",
-                            Group::Background => "Фон",
+                            Group::Colors => self.tr("editor-colours"),
+                            Group::Type => self.tr("editor-fonts"),
+                            Group::Shapes => self.tr("editor-shapes"),
+                            Group::Motion => self.tr("editor-motion"),
+                            Group::Menu => self.tr("editor-menu"),
+                            Group::Background => self.tr("editor-background"),
                         },
                     ),
                     Segment(s.group == g),
@@ -592,7 +628,7 @@ impl Gallery {
         }
         if s.group == Group::Background {
             for k in ["window", "card", "example"] {
-                left = left.push(s.background(t, k))
+                left = left.push(s.background(t, k, self))
             }
         }
         for f in edited.file().fields() {
@@ -614,7 +650,8 @@ impl Gallery {
                     ..patch.clone()
                 })
             };
-            let mut label = row![t.text("strong", f.label.clone())].spacing(8);
+            let mut label =
+                row![t.text("strong", labels.label(f.label_id.as_deref(), &f.label))].spacing(8);
             if p.fields.iter().any(|a| {
                 a.key == f.key
                     && a.default.as_ref().is_some_and(|v| {
@@ -626,7 +663,7 @@ impl Gallery {
             }) {
                 label = label.push(t.text("body", "•")).push(button(
                     t,
-                    "Сброс",
+                    self.tr("editor-reset"),
                     Action::ResetField(f.key.clone()),
                 ))
             }
@@ -637,16 +674,23 @@ impl Gallery {
                     let mut presets = row![].spacing(4);
                     for preset in f.presets.iter().take(6) {
                         let key = format!("field-{}", f.key);
-                        presets = presets.push(press(
-                            t,
-                            format!("preset-{}-{}", f.key, preset.value),
-                            Space::new(),
-                            Swatch(hex(&preset.value).unwrap(), v == preset.value),
-                            Some(Msg::Edit(Action::Draft(
-                                key,
-                                preset.value.clone(),
-                                Box::new(change(json!(preset.value))),
-                            ))),
+                        presets = presets.push(iced::widget::tooltip(
+                            press(
+                                t,
+                                format!("preset-{}-{}", f.key, preset.value),
+                                Space::new(),
+                                Swatch(hex(&preset.value).unwrap(), v == preset.value),
+                                Some(Msg::Edit(Action::Draft(
+                                    key,
+                                    preset.value.clone(),
+                                    Box::new(change(json!(preset.value))),
+                                ))),
+                            ),
+                            t.text(
+                                "caption",
+                                labels.label(preset.label_id.as_deref(), &preset.label),
+                            ),
+                            iced::widget::tooltip::Position::Top,
                         ))
                     }
                     left = left.push(presets);
@@ -655,12 +699,16 @@ impl Gallery {
                     }
                     left = left.push(
                         row![
-                            press(
-                                t,
-                                format!("pick-{}", f.key),
-                                Space::new(),
-                                Swatch(hex(v).unwrap(), false),
-                                Some(Msg::Edit(Action::Picker(f.key.clone())))
+                            iced::widget::tooltip(
+                                press(
+                                    t,
+                                    format!("pick-{}", f.key),
+                                    Space::new(),
+                                    Swatch(hex(v).unwrap(), false),
+                                    Some(Msg::Edit(Action::Picker(f.key.clone())))
+                                ),
+                                t.text("caption", self.tr("editor-colour")),
+                                iced::widget::tooltip::Position::Top
                             ),
                             s.input(format!("field-{}", f.key), v, move |v| change(json!(v)))
                         ]
@@ -673,10 +721,13 @@ impl Gallery {
                         .iter()
                         .position(|o| o.value == f.default)
                         .unwrap_or(0);
-                    left = left.push(segments(
+                    left = left.push(option_rows(
                         t,
                         format!("field-{}", f.key),
-                        f.options.iter().map(|o| o.label.clone()).collect(),
+                        f.options
+                            .iter()
+                            .map(|o| labels.label(o.label_id.as_deref(), &o.label))
+                            .collect(),
                         i,
                         move |i| Msg::Edit(change(json!(f.options[i].value))),
                     ))
@@ -704,26 +755,22 @@ impl Gallery {
                 _ => {}
             }
         }
-        left = left.push(t.text("title", "Все токены"));
+        left = left.push(t.text("title", self.tr("editor-all-tokens")));
         for (k, v) in edited.file().tokens() {
             if State::group_of(k) != s.group {
                 continue;
             }
             let mut r = row![t.text("body", k.clone())].spacing(5);
             if s.changed(k) {
-                r = r
-                    .push(t.text("body", "•"))
-                    .push(button(t, "Сброс", Action::Reset(k.clone())))
+                r = r.push(t.text("body", "•")).push(button(
+                    t,
+                    self.tr("editor-reset"),
+                    Action::Reset(k.clone()),
+                ))
             }
             left = left.push(r);
             if let Err(owner) = free(edited.file(), k) {
-                left = left.push(t.text(
-                    "caption",
-                    format!(
-                        "{v} · {}",
-                        owner.replace("change it through field ", "поле ")
-                    ),
-                ));
+                left = left.push(t.text("caption", format!("{v} · {}", self.i18n.diag(&owner))));
                 continue;
             }
             let set = move |v| Msg::Edit(Action::Set(k.clone(), v));
@@ -740,7 +787,7 @@ impl Gallery {
                             if b < 10. { 0.1 } else { 1. },
                             move |x| set(rounded(x, if b < 10. { 0.1 } else { 1. }))
                         ),
-                        t.text("value", format!("{n:.1}"))
+                        t.text("value", self.i18n.n(n as f64, 1))
                     ]
                     .spacing(8),
                 )
@@ -748,7 +795,7 @@ impl Gallery {
                 left = left.push(segments(
                     t,
                     "mode",
-                    vec!["Тёмная".into(), "Светлая".into()],
+                    vec![self.tr("editor-dark"), self.tr("editor-light")],
                     edited.light() as usize,
                     move |i| set(json!(["dark", "light"][i])),
                 ))
@@ -756,15 +803,19 @@ impl Gallery {
                 let value = v
                     .as_str()
                     .map(str::to_owned)
-                    .unwrap_or_else(|| format!("{v}"));
+                    .unwrap_or_else(|| v.to_string());
                 let mut r = row![].spacing(6);
                 if let Some((_, c)) = edited.colors().find(|(name, _)| *name == k) {
-                    r = r.push(press(
-                        t,
-                        format!("pick-{k}"),
-                        Space::new(),
-                        Swatch(c, false),
-                        Some(Msg::Edit(Action::Picker(k.clone()))),
+                    r = r.push(iced::widget::tooltip(
+                        press(
+                            t,
+                            format!("pick-{k}"),
+                            Space::new(),
+                            Swatch(c, false),
+                            Some(Msg::Edit(Action::Picker(k.clone()))),
+                        ),
+                        t.text("caption", self.tr("editor-colour")),
+                        iced::widget::tooltip::Position::Top,
                     ));
                     if s.picker.as_ref() == Some(k) {
                         left = left.push(s.channels(t, k))
@@ -778,7 +829,7 @@ impl Gallery {
         let page = match s.preview {
             Preview::Foundations => self.foundations(edited),
             Preview::Controls => self.controls(edited),
-            Preview::Menu => s.wheel.scaled_view(edited, 0.75),
+            Preview::Menu => s.wheel.scaled_view(edited, 0.75, &self.i18n),
             Preview::Examples => self.examples(edited),
         };
         let preview = iced::widget::themer(
@@ -792,12 +843,16 @@ impl Gallery {
         .text_color(|t| t.c("text.primary"))
         .background(|t| t.c("window.solid").into());
         let right = iced::widget::column![
-            segments(
+            option_rows(
                 t,
-                "preview",
-                ["Основы", "Элементы", "Меню", "Примеры"]
-                    .map(str::to_owned)
-                    .to_vec(),
+                "preview".into(),
+                [
+                    self.tr("editor-foundations"),
+                    self.tr("editor-controls"),
+                    self.tr("editor-menu"),
+                    self.tr("editor-examples")
+                ]
+                .to_vec(),
                 PREVIEWS.iter().position(|p| *p == s.preview).unwrap(),
                 |i| Msg::Edit(Action::Show(PREVIEWS[i]))
             ),
@@ -805,32 +860,32 @@ impl Gallery {
         ]
         .spacing(12)
         .width(Fill);
-        top.push(row![scrollable(left).height(620).width(354), right].spacing(16))
+        top.push(row![scrollable(left).height(620).width(EDITOR_SCROLL), right].spacing(EDITOR_GAP))
             .into()
     }
 }
 
 impl State {
-    fn background<'a>(&'a self, t: &ArcanixTheme, k: &'static str) -> El<'a> {
+    fn background<'a>(&'a self, t: &ArcanixTheme, k: &'static str, g: &Gallery) -> El<'a> {
         use Background::*;
         let set = move |v| Action::Background(k.into(), Some(v));
         let mut c = iced::widget::column![
             row![
                 t.text("strong", k),
-                button(t, "Сброс", Action::Background(k.into(), None))
+                button(t, g.tr("editor-reset"), Action::Background(k.into(), None))
             ]
             .spacing(10),
             row![
                 button(
                     t,
-                    "Цвет",
+                    g.tr("editor-colour"),
                     set(Solid {
                         color: t.file().tokens()["example.base"].as_str().unwrap().into()
                     })
                 ),
                 button(
                     t,
-                    "Слои",
+                    g.tr("editor-layers"),
                     set(Washes {
                         base: t.file().tokens()["example.base"].as_str().unwrap().into(),
                         layers: vec![]
@@ -838,7 +893,7 @@ impl State {
                 ),
                 button(
                     t,
-                    "Фото",
+                    g.tr("editor-photo"),
                     Action::Draft(
                         format!("{k}-image"),
                         String::new(),
@@ -863,7 +918,7 @@ impl State {
                 .push(segments(
                     t,
                     format!("{k}-fit"),
-                    vec!["Заполнить".into(), "Вписать".into()],
+                    vec![g.tr("editor-fill"), g.tr("editor-fit")],
                     (fit == Fit::Contain) as usize,
                     move |i| {
                         Msg::Edit(set(Image {
@@ -915,12 +970,12 @@ impl State {
                         0.,
                         t.file().tokens()["example.layer"].as_str().unwrap().into(),
                     ));
-                    c = c.push(button(t, "Добавить слой", update(l)))
+                    c = c.push(button(t, g.tr("editor-add-layer"), update(l)))
                 }
                 if !layers.is_empty() {
                     let mut l = layers.clone();
                     l.pop();
-                    c = c.push(button(t, "Убрать слой", update(l)))
+                    c = c.push(button(t, g.tr("editor-remove-layer"), update(l)))
                 }
             }
             _ => {}
@@ -995,7 +1050,7 @@ fn capture(parent: &mut Loaded, p: &ThemePatch, src: &Path, bundle_root: bool) -
     let before = parent.errors.len();
     parent.apply_with_budget(p, src, &mut b)?;
     if parent.errors.len() > before {
-        return Err(parent.errors[before..].join(" / "));
+        return Err(parent.errors[before].clone());
     }
     Ok(b.into_files())
 }
@@ -1008,13 +1063,13 @@ fn import_chain(src: &Path, dir: &Path) -> Result<ThemePatch> {
     while !BUILTIN.contains(&id.as_str()) {
         valid_id(&id)?;
         if !ids.insert(id.clone()) {
-            return Err("Тема ссылается на себя через родителей".into());
+            return Err(Diagnostic::new(DiagKind::Inheritance));
         }
         plain(&parents)?;
         let folder = parents.join(&id);
         let patch = read_patch(&folder)?;
         if patch.id != id {
-            return Err(format!("В папке {id} другая тема"));
+            return Err(Diagnostic::new(DiagKind::FolderMismatch).arg("id", &id));
         }
         id = patch.extends.clone();
         chain.push((patch, folder));
@@ -1023,7 +1078,7 @@ fn import_chain(src: &Path, dir: &Path) -> Result<ThemePatch> {
     plain(dir)?;
     for key in ids {
         if dir.join(&key).try_exists().map_err(err)? || dir.join(&key).symlink_metadata().is_ok() {
-            return Err(format!("Тема {key} уже существует"));
+            return Err(Diagnostic::new(DiagKind::ThemeExists).arg("key", &key));
         }
     }
     let mut loaded = Library::scan(&[]).0.load(&id);
