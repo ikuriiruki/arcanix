@@ -10,6 +10,7 @@ pub enum Arg {
 }
 mod packs;
 pub use packs::PackSet;
+pub(crate) use packs::{FilterIssue, filter_plugin};
 pub fn chain_for(selected: &str, os: &[String], available: &[Tag]) -> Vec<Tag> {
     let mut chain = vec![];
     for raw in std::iter::once(selected).chain(os.iter().map(String::as_str)) {
@@ -60,6 +61,25 @@ impl Localiser {
     pub fn tag(&self) -> &Tag {
         &self.langs[0].0
     }
+    /// Includes installed parents, in exactly the same order as app lookup.
+    pub fn chain(&self) -> Vec<Tag> {
+        let mut chain: Vec<_> = self.langs.iter().map(|(tag, _)| tag.clone()).collect();
+        // en-XA uses the English bundle and changes its display tag.
+        let en = "en".parse::<Tag>().unwrap();
+        if !chain.contains(&en) {
+            chain.push(en);
+        }
+        chain
+    }
+
+    pub(crate) fn plugin_text(&self, text: String) -> String {
+        #[cfg(test)]
+        if self.tag().to_string() == "en-XA" {
+            return pseudo::pseudo(&text);
+        }
+        text
+    }
+
     pub fn runtime_warnings(&self) -> Vec<Diagnostic> {
         self.runtime.borrow().values().cloned().collect()
     }

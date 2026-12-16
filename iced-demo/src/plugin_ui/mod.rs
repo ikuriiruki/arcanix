@@ -1,4 +1,5 @@
 //! Declarative plugin UI. Reading and validating a package never starts a plugin.
+pub mod compile;
 pub mod expr;
 mod fixtures;
 pub mod handler;
@@ -8,10 +9,12 @@ mod manifest;
 mod package;
 pub mod registry;
 mod settings;
+mod strings;
 #[cfg(test)]
 mod tests;
 pub mod xml;
 
+pub use compile::*;
 pub use expr::*;
 pub use fixtures::*;
 pub use handler::*;
@@ -20,6 +23,7 @@ pub use manifest::*;
 pub use package::*;
 pub use registry::*;
 pub use settings::Settings;
+pub use strings::PluginStrings;
 pub use xml::*;
 
 use crate::theme::{DiagKind, Diagnostic};

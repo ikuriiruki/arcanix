@@ -165,7 +165,13 @@ impl Loader<'_> {
             {
                 return Err(Report::new(DiagKind::FileEscape, tag.path));
             }
-            for entry in self.list(&tag.path)? {
+            let entries = self.list(&tag.path)?;
+            // Untrusted pack limits count every directory entry, even files
+            // that will not be forwarded to the Fluent parser.
+            if entries.len() > super::strings::MAX_FILES {
+                return Err(Report::new(DiagKind::UiLimit, tag.path));
+            }
+            for entry in entries {
                 entry.require_file()?;
                 if !entry.name.ends_with(FTL) {
                     continue;

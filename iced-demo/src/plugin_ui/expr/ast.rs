@@ -345,3 +345,54 @@ fn close(a: &str, b: &str) -> bool {
     let (a, b) = (&a.as_bytes()[i..], &b.as_bytes()[i..]);
     a.get(1..) == Some(b) || b.get(1..) == Some(a) || a.get(1..) == b.get(1..)
 }
+
+pub(super) fn form(expr: &Expr<'_>) -> Form {
+    use super::super::ArgType;
+    use Form::{Literal, Type, Unknown};
+    fn access(e: &Expr<'_>) -> bool {
+        match e {
+            Expr::Var(_) => true,
+            Expr::GetAttr(a) => access(&a.expr),
+            Expr::GetItem(i) => matches!(&i.subscript_expr, Expr::Const(_)) && access(&i.expr),
+            _ => false,
+        }
+    }
+    match expr {
+        Expr::Const(c) => serde_json::to_value(&c.value).map_or(Unknown, Literal),
+        e if access(e) => Form::Access,
+        Expr::Compare(c)
+            if c.ops.len() == 1
+                && matches!(c.ops[0].op, Cmp::Eq)
+                && access(&c.expr)
+                && access(&c.ops[0].expr) =>
+        {
+            Form::PathEquality
+        }
+        Expr::Compare(_) | Expr::Call(_) => Type(ArgType::Bool),
+        Expr::BinOp(b) => match b.op {
+            Bin::Eq if access(&b.left) && access(&b.right) => Form::PathEquality,
+            Bin::Eq | Bin::Ne | Bin::Gt | Bin::Gte | Bin::Lt | Bin::Lte | Bin::In => {
+                Type(ArgType::Bool)
+            }
+            Bin::ScAnd | Bin::ScOr => Unknown,
+            Bin::Concat => Type(ArgType::String),
+            _ => Type(ArgType::Number),
+        },
+        Expr::UnaryOp(u) => match u.op {
+            UnaryOpKind::Not => Type(ArgType::Bool),
+            UnaryOpKind::Neg => match form(&u.expr) {
+                Literal(v) if v.is_number() => Literal(Value::from(-v.as_f64().unwrap())),
+                _ => Type(ArgType::Number),
+            },
+        },
+        Expr::List(_) => Type(ArgType::Array),
+        Expr::Map(_) => Type(ArgType::Object),
+        Expr::Filter(f) => match f.name {
+            stringify!(level) => Type(ArgType::String),
+            stringify!(sort) => Type(ArgType::Array),
+            stringify!(percent) | stringify!(round) | stringify!(length) => Type(ArgType::Number),
+            _ => Unknown,
+        },
+        _ => Unknown,
+    }
+}

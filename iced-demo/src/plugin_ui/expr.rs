@@ -206,8 +206,21 @@ impl<'a> EvalContext<'a> {
     }
 }
 
+/// Small, conservative facts about the validated AST. Keep them alongside
+/// each program so the template compiler never reparses or evaluates a
+/// user expression to learn the type or link a selected row.
+#[derive(Debug)]
+pub(super) enum Form {
+    Literal(Value),
+    Type(super::ArgType),
+    Access,
+    PathEquality,
+    Unknown,
+}
+
 #[derive(Debug)]
 struct Program {
+    form: Form,
     expression: Expression<'static, 'static>,
     fuel: u64,
     refs: Vec<ExprRef>,
@@ -235,6 +248,10 @@ impl Exprs {
                 .collect(),
             ..Self::default()
         }
+    }
+
+    pub(super) fn form(&self, id: ExprId) -> &Form {
+        &self.programs[id.0 as usize].form
     }
 
     pub fn references(&self, id: ExprId) -> &[ExprRef] {
@@ -272,6 +289,7 @@ impl Exprs {
         };
         let id = ExprId(u32::try_from(self.programs.len()).map_err(|_| ExprError::new(UiLimit))?);
         self.programs.push(Program {
+            form: ast::form(&tree),
             expression: ENV.compile_expression_owned(source)?,
             fuel,
             refs: builder.refs,
