@@ -3,6 +3,7 @@ default-run = "orbit-settings"
 name = "orbit-settings"
 version = "0.1.0"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/ikuriiruki/arcanix"
 edition = "2024"
 
 [features]
