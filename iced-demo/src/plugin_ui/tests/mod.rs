@@ -578,10 +578,14 @@ fn junction_directories_rejected() {
     for path in ["ui/components", "preview", "icons", "languages/ru"] {
         let d = package(MANIFEST);
         let other = tempfile::tempdir().unwrap();
+        // cmd treats "/components" as a switch, so join segment by segment.
+        let link = path
+            .split('/')
+            .fold(d.path().to_path_buf(), |p, s| p.join(s));
         assert!(
             std::process::Command::new("cmd")
                 .args(["/c", "mklink", "/J"])
-                .arg(d.path().join(path))
+                .arg(link)
                 .arg(other.path())
                 .status()
                 .unwrap()
