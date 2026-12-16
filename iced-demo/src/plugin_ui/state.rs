@@ -26,6 +26,14 @@ impl Epoch {
             revision,
         }
     }
+
+    pub(super) fn same_window(&self, other: &Self) -> bool {
+        self.template == other.template && self.instance == other.instance
+    }
+
+    pub(super) fn same_data(&self, other: &Self) -> bool {
+        self.same_window(other) && self.revision == other.revision
+    }
 }
 
 pub struct RunContext<'a> {
@@ -79,6 +87,7 @@ struct Input {
 struct Target {
     handler: Option<HandlerRef>,
     input: Option<Input>,
+    number: Option<f64>,
 }
 
 #[derive(Default)]
@@ -125,8 +134,20 @@ impl Active {
                 spec,
                 props: n.props.clone(),
             });
+            let number = (n.el == stringify!(input)
+                && n.props.get(stringify!(type)).and_then(Value::as_str)
+                    == Some(stringify!(number)))
+            .then(|| n.props.get(stringify!(value)).and_then(Value::as_f64))
+            .flatten();
             self.order.push(n.id.clone());
-            self.targets.insert(n.id.clone(), Target { handler, input });
+            self.targets.insert(
+                n.id.clone(),
+                Target {
+                    handler,
+                    input,
+                    number,
+                },
+            );
         }
         for child in &n.children {
             self.collect(child, old, next)?;
@@ -398,6 +419,65 @@ impl WindowState {
     /// Input only changes the validated bound local. It never grants or
     /// carries a click, even when the element has a change handler.
     pub fn input(&mut self, id: &FocusKey, value: Value, epoch: &Epoch) -> Result<(), Report> {
+        self.apply_input(id, value, epoch, None)
+    }
+
+    pub(super) fn accepts_event(&self, pkg: &Package, epoch: &Epoch) -> bool {
+        self.current(epoch)
+            && self
+                .site
+                .component_path
+                .first()
+                .and_then(|name| pkg.windows.get(name))
+                .is_some_and(|t| t.identity == self.template)
+    }
+
+    pub(super) fn interactive(&self, id: &FocusKey) -> bool {
+        self.active.targets.contains_key(id)
+    }
+
+    pub(super) fn numeric_input(&self, id: &FocusKey) -> Option<(Option<&str>, f64)> {
+        let target = self.active.targets.get(id)?;
+        Some((
+            target
+                .input
+                .as_ref()
+                .map(|input| input.binding.key.as_str()),
+            target.number?,
+        ))
+    }
+
+    /// The UI may receive a binding, an event, or both. Commit the edit and
+    /// any local-only handler atomically; input never creates a grant.
+    pub(super) fn edit(
+        &mut self,
+        id: &FocusKey,
+        value: Value,
+        pkg: &Package,
+        cx: &RunContext<'_>,
+    ) -> Result<(), Report> {
+        if !self.current(cx.epoch) || !self.interactive(id) {
+            return Ok(());
+        }
+        if self.active.targets[id].input.is_some() {
+            return self.apply_input(id, value, cx.epoch, Some((pkg, cx)));
+        }
+        if let Some(h) = self.handler(id)
+            && h.event != CLICK
+        {
+            self.set_focus(id, cx.epoch);
+            self.run(pkg, &h, None, cx)?;
+        }
+        Ok(())
+    }
+
+    fn apply_input(
+        &mut self,
+        id: &FocusKey,
+        value: Value,
+        epoch: &Epoch,
+        change: Option<(&Package, &RunContext<'_>)>,
+    ) -> Result<(), Report> {
         if !self.current(epoch) {
             return Err(self.site.report(UiBinding));
         }
@@ -413,17 +493,26 @@ impl WindowState {
         {
             return Err(site.report(UiBinding));
         }
+        let key = key.clone();
         let slot = self
             .local
-            .get_mut(key)
+            .get_mut(&key)
             .ok_or_else(|| site.report(UiBinding))?;
         let old = std::mem::replace(slot, value);
         if check_data(&self.local).is_err() {
-            self.local[key] = old;
+            self.local[&key] = old;
             return Err(site.report(UiLimit));
         }
+        if let Some((pkg, cx)) = change
+            && let Some(h) = self.handler(id)
+            && h.event != CLICK
+            && let Err(error) = self.run(pkg, &h, None, cx)
+        {
+            self.local[&key] = old;
+            return Err(error);
+        }
         self.focus = Some(id.clone());
-        if self.local[key] != old {
+        if self.local[&key] != old {
             self.invalidate();
         }
         Ok(())

@@ -15,6 +15,7 @@ pub mod state;
 mod strings;
 #[cfg(test)]
 mod tests;
+pub mod view;
 pub mod xml;
 
 pub use check::check;

@@ -406,3 +406,7 @@ error-ui-data-path = Путь к данным не объявлен в схем�
 check-cli-usage = Использование: arcanix-check <каталог> [--json] [--lang en|ru] | arcanix-check --emit-schema <каталог-схем>
 check-cli-suggestion = возможно, вы имели в виду { $name }?
 check-cli-output-failed = Не удалось записать результат проверки
+
+ui-error-state = Содержимое плагина недоступно
+ui-stale-state = Показаны последние доступные данные
+ui-timer-unavailable = Таймер недоступен

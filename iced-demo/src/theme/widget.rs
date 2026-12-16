@@ -22,6 +22,27 @@ struct State {
     press: Option<Tween>,
     blend: Option<(button::Style, button::Style, Tween)>,
 }
+/// Cancel an input sequence without synthesising any activation or losing
+/// the model's keyboard focus. Gallery widgets keep their existing behaviour
+/// unless a host explicitly runs this operation on the plugin subtree.
+pub(crate) fn cancel_pointer() -> impl Operation {
+    struct CancelPointer;
+    impl Operation for CancelPointer {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            visit(self)
+        }
+        fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+            if let Some(state) = state.downcast_mut::<State>()
+                && state.pressed
+            {
+                state.pressed = false;
+                state.press = None;
+                state.blend = None;
+            }
+        }
+    }
+    CancelPointer
+}
 impl Focusable for State {
     fn is_focused(&self) -> bool {
         self.focused
@@ -308,8 +329,10 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for Control<'_, M> {
         self.child.as_widget_mut().layout(&mut t.children[0], r, l)
     }
     fn operate(&mut self, t: &mut Tree, l: Layout<'_>, _: &Renderer, op: &mut dyn Operation) {
+        let state = t.state.downcast_mut::<State>();
+        op.custom(Some(&self.id), l.bounds(), state);
         if self.send.is_some() {
-            op.focusable(Some(&self.id), l.bounds(), t.state.downcast_mut::<State>())
+            op.focusable(Some(&self.id), l.bounds(), state)
         }
     }
     fn update(
@@ -713,9 +736,18 @@ fn mix_from_transparent_keeps_hue() {
         Color::TRANSPARENT
     );
 }
-struct InheritedIcon(Icon, f32);
+enum Glyph {
+    Theme(Icon),
+    Asset(iced::widget::svg::Handle),
+}
+struct InheritedIcon(Glyph, f32);
 pub fn glyph<'a, M: 'a>(icon: Icon, size: f32) -> El<'a, M> {
-    Element::new(InheritedIcon(icon, size))
+    Element::new(InheritedIcon(Glyph::Theme(icon), size))
+}
+/// Bounded, already vetted package artwork keeps its own colours. The
+/// regular themed SVG catalog tints the whole image like a monochrome icon.
+pub(crate) fn asset_glyph<'a, M: 'a>(handle: iced::widget::svg::Handle, size: f32) -> El<'a, M> {
+    Element::new(InheritedIcon(Glyph::Asset(handle), size))
 }
 impl<M> Widget<M, ArcanixTheme, Renderer> for InheritedIcon {
     fn size(&self) -> Size<Length> {
@@ -735,14 +767,16 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for InheritedIcon {
         vp: &Rectangle,
     ) {
         use iced::advanced::svg::{Renderer as _, Svg};
-        let c = style.text_color;
-        r.draw_svg(
-            Svg::new(t.handle(self.0))
-                .color(Color { a: 1., ..c })
-                .opacity(c.a),
-            l.bounds(),
-            *vp,
-        );
+        let svg = match &self.0 {
+            Glyph::Theme(icon) => {
+                let c = style.text_color;
+                Svg::new(t.handle(*icon))
+                    .color(Color { a: 1., ..c })
+                    .opacity(c.a)
+            }
+            Glyph::Asset(handle) => Svg::new(handle.clone()),
+        };
+        r.draw_svg(svg, l.bounds(), *vp);
     }
 }
 

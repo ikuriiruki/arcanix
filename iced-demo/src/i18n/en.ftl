@@ -396,3 +396,7 @@ error-ui-data-path = This data path is not declared in the schema
 check-cli-usage = Usage: arcanix-check <dir> [--json] [--lang en|ru] | arcanix-check --emit-schema <out-dir>
 check-cli-suggestion = did you mean { $name }?
 check-cli-output-failed = Could not write the checker output
+
+ui-error-state = Plugin content unavailable
+ui-stale-state = Showing the last available data
+ui-timer-unavailable = Timer unavailable
