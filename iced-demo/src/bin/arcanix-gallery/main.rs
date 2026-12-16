@@ -54,6 +54,8 @@ enum Msg {
     Open(window::Id),
     Applied(u64, bool),
     Drag,
+    Resize(window::Direction),
+    Maximize,
     Close,
     Min,
     Nav(usize),
@@ -219,6 +221,40 @@ fn main() -> iced::Result {
             ..Default::default()
         })
         .run()
+}
+/// Invisible edge and corner strips: the window has no OS frame, so resizing goes
+/// through `drag_resize`. The middle is empty space and lets input through.
+fn grips<'a>() -> El<'a> {
+    use iced::mouse::Interaction as I;
+    use iced::widget::Space;
+    use window::Direction as D;
+    const EDGE: f32 = 6.;
+    let grip = |w: iced::Length, h: iced::Length, d: D, i: I| -> El<'a> {
+        mouse_area(Space::new().width(w).height(h))
+            .on_press(Msg::Resize(d))
+            .interaction(i)
+            .into()
+    };
+    let e = iced::Length::Fixed(EDGE);
+    iced::widget::column![
+        row![
+            grip(e, e, D::NorthWest, I::ResizingDiagonallyDown),
+            grip(Fill, e, D::North, I::ResizingVertically),
+            grip(e, e, D::NorthEast, I::ResizingDiagonallyUp),
+        ],
+        row![
+            grip(e, Fill, D::West, I::ResizingHorizontally),
+            Space::new().width(Fill).height(Fill),
+            grip(e, Fill, D::East, I::ResizingHorizontally),
+        ]
+        .height(Fill),
+        row![
+            grip(e, e, D::SouthWest, I::ResizingDiagonallyUp),
+            grip(Fill, e, D::South, I::ResizingVertically),
+            grip(e, e, D::SouthEast, I::ResizingDiagonallyDown),
+        ],
+    ]
+    .into()
 }
 impl Gallery {
     fn title(&self) -> String {
@@ -427,6 +463,16 @@ impl Gallery {
                     return window::drag(w);
                 }
             }
+            Msg::Resize(d) => {
+                if let Some(w) = self.win {
+                    return window::drag_resize(w, d);
+                }
+            }
+            Msg::Maximize => {
+                if let Some(w) = self.win {
+                    return window::toggle_maximize(w);
+                }
+            }
             Msg::Min => {
                 if let Some(w) = self.win {
                     return window::minimize(w, true);
@@ -480,22 +526,15 @@ impl Gallery {
         Task::none()
     }
     fn view(&self) -> El<'_> {
-        if let Some(agreed) = self.dialog {
-            return iced::widget::stack![
-                layer(
-                    backdrop(&self.theme, "window", self.page_view()),
-                    &self.theme,
-                    true
-                ),
-                self.dialog_view(agreed)
-            ]
-            .into();
-        }
-        iced::widget::stack![layer(
+        let page = layer(
             backdrop(&self.theme, "window", self.page_view()),
             &self.theme,
-            false
-        )]
+            self.dialog.is_some(),
+        );
+        match self.dialog {
+            Some(agreed) => iced::widget::stack![page, self.dialog_view(agreed), grips()],
+            None => iced::widget::stack![page, grips()],
+        }
         .into()
     }
     fn page_view(&self) -> El<'_> {
@@ -513,7 +552,8 @@ impl Gallery {
             .height(42)
             .align_y(Center),
         )
-        .on_press(Msg::Drag);
+        .on_press(Msg::Drag)
+        .on_double_click(Msg::Maximize);
         let header = row![
             title,
             iced::widget::tooltip(

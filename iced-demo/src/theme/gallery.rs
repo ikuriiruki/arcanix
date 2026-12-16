@@ -21,10 +21,10 @@ pub const EDITOR_GROUPS: usize = 2;
 pub const DIALOG_WIDTH: f32 = 550.;
 pub const DIALOG_PAD: u16 = 26;
 pub const TIME_WIDTH: f32 = 144.;
-pub const LANGUAGE_COLUMNS: usize = 2;
+pub const LANGUAGE_COLUMNS: usize = 3;
 pub fn pack_caption(name: &str) -> String {
-    if name.chars().count() > 10 {
-        let mut short = name.chars().take(9).collect::<String>();
+    if name.chars().count() > 8 {
+        let mut short = name.chars().take(7).collect::<String>();
         short.push('…');
         short
     } else {
@@ -83,10 +83,8 @@ mod tests {
                     ][..],
                     (EDITOR_LEFT - 8.) / EDITOR_GROUPS as f32,
                 ),
-                (
-                    &["language-system", "language-ru", "language-en"][..],
-                    panel / LANGUAGE_COLUMNS as f32,
-                ),
+                // Language self-names are never translated; checked below as is.
+                (&["language-system"][..], panel / LANGUAGE_COLUMNS as f32),
                 (
                     &["ui-reset", "example-show-dialog", "motion-open-or-close"][..],
                     panel - 28.,
@@ -153,6 +151,14 @@ mod tests {
                 }
             }
             assert_eq!(failures.is_empty(), scale == 1., "{failures:?}");
+        }
+        let en = Localiser::new("en", &[], &PackSet::builtin());
+        for id in ["language-ru", "language-en"] {
+            let name = en.t(id, &[]);
+            assert!(
+                fits(&t, &name, "body", panel / LANGUAGE_COLUMNS as f32, 1.),
+                "{name}"
+            );
         }
         assert!(fits(
             &t,
