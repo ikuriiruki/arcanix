@@ -1,0 +1,7 @@
+id = "for-without-key"
+publisher = "arcanix"
+version = "0.1.0"
+
+[ui]
+format = "1.0"
+popup = "ui/popup.xml"

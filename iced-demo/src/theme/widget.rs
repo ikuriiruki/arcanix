@@ -94,10 +94,31 @@ pub fn press<'a, M: Clone + 'a>(
             .padding([8, 14])
             .center_y(t.n("size.button"))
     };
+    press_child(t, id, child.into(), class, msg)
+}
+/// The same press behaviour with room for a 24 px tile and wrapping reset time.
+/// A fixed-height button would squeeze the tile and clip the second line.
+pub fn detail_press<'a, M: Clone + 'a>(
+    t: &ArcanixTheme,
+    id: impl Into<String>,
+    content: impl Into<El<'a, M>>,
+    selected: bool,
+    msg: Option<M>,
+) -> El<'a, M> {
+    let child = container(content).padding([7, 6]);
+    press_child(t, id, child.into(), ButtonClass::Row(selected), msg)
+}
+fn press_child<'a, M: Clone + 'a>(
+    t: &ArcanixTheme,
+    id: impl Into<String>,
+    child: El<'a, M>,
+    class: ButtonClass,
+    msg: Option<M>,
+) -> El<'a, M> {
     control(
         t,
         id,
-        child.into(),
+        child,
         class,
         Kind::Press,
         msg.map(|m| Box::new(move |_| m.clone()) as Box<dyn Fn(f32) -> M>),

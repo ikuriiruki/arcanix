@@ -1,0 +1,21 @@
+{
+  "data": {
+    "updated": "2026-12-13T11:56:00Z",
+    "accounts": [],
+    "details": {}
+  },
+  "settings": {
+    "display": "remaining"
+  },
+  "clock": "2026-12-13T12:00:00Z",
+  "locale": "ru",
+  "tokens": {},
+  "actions": [
+    {
+      "id": "load-details",
+      "args": [
+        "string"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+<component format="1" name="limit" props="record:object, week:bool">
+  <column gap="m">
+    <row>
+      <text if="props.week" role="strong" text-id="limits-week"/>
+      <text else="true" role="strong" text-id="limits-session"/>
+      <text tone="secondary" text=" · "/>
+      <time mode="until" expr-at="props.record.reset" tone="secondary" text-id="limits-reset"/>
+      <spacer/>
+      <value role="strong" expr-number="props.record.remaining" format="percent"/>
+    </row>
+    <progress expr-amount="props.record.remaining" expr-level="props.record.level"/>
+  </column>
+</component>

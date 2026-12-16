@@ -400,7 +400,7 @@ fn reset_start_theme() {
     assert!(g.theme.light() && g.theme.glass());
 }
 
-fn test_renderer(t: &ArcanixTheme) -> iced::Renderer {
+pub(super) fn test_renderer(t: &ArcanixTheme) -> iced::Renderer {
     use iced::{advanced::renderer::Headless, futures::FutureExt};
     <iced::Renderer as Headless>::new(t.font("body"), iced::Pixels(15.), Some("tiny-skia"))
         .now_or_never()
@@ -646,4 +646,186 @@ fn translation_read_failure_blocks_copy_only() {
         base.apply_with_budget(g.library.patch("parent").unwrap(), &folder, &mut budget)
             .is_err()
     );
+}
+
+#[test]
+fn limits_panel_keeps_six_columns_and_full_controls() {
+    use iced::{
+        Size,
+        advanced::{layout, widget::Tree},
+    };
+    for theme in ["arcanix", "arcanix-light"] {
+        let t = ArcanixTheme::from_loaded(&Library::scan(&[]).0.load(theme), Default::default())
+            .unwrap();
+        let renderer = test_renderer(&t);
+        for lang in ["ru", "en"] {
+            let l = Gallery::localise(lang);
+            let mut el = limits_panel::panel(&t, &l, &Default::default());
+            let mut tree = Tree::new(&el);
+            let node = el.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, Size::new(380., 1200.)),
+            );
+            assert_eq!(node.size().width, 380.);
+            let body = &node.children()[0];
+            assert_eq!(body.bounds().x, 16.);
+            assert_eq!(body.bounds().y, 16.);
+            assert_eq!(body.size().width, 348.);
+            assert_eq!(node.size().height, body.size().height + 32.);
+            let [list, card, sort] = body.children() else {
+                panic!("list, card and sort expected")
+            };
+            assert_eq!(list.children().len(), 4);
+            let natural_width = |mut label: El<'_>| {
+                let mut tree = Tree::new(&label);
+                label
+                    .as_widget_mut()
+                    .layout(
+                        &mut tree,
+                        &renderer,
+                        &layout::Limits::new(Size::ZERO, Size::new(1024., 128.)),
+                    )
+                    .size()
+                    .width
+            };
+            for (row, (name, plan, amount)) in list.children().iter().zip([
+                ("Codex", " · Plus", 0.),
+                ("Claude", " · Pro", 10.),
+                ("Antigravity", "", 98.),
+                ("Copilot", " · Free", 100.),
+            ]) {
+                let content = &row.children()[0];
+                assert_eq!(content.bounds().x, 6.);
+                assert_eq!(content.size().width, 336.);
+                let [tile, title, time, bar, percent, chevron] = content.children() else {
+                    panic!("missing detail column")
+                };
+                assert_eq!(tile.size(), Size::new(24., 24.));
+                assert!(title.size().width >= 95. && time.size().width >= 85.);
+                assert_eq!(bar.size().width, 56.);
+                assert_eq!(percent.size().width, 40.);
+                assert_eq!(chevron.size().width, 14.);
+                let full_name = natural_width(t.text("strong", name).into())
+                    + natural_width(t.text("body", plan).into());
+                assert!(
+                    full_name <= title.size().width,
+                    "{name}{plan}: {full_name} > {}",
+                    title.size().width
+                );
+                let number = l.number("format-percent", amount, 0);
+                let number_width = natural_width(
+                    t.text("strong", &number)
+                        .size(t.n("font.caption.size"))
+                        .into(),
+                );
+                assert!(
+                    number_width <= percent.size().width,
+                    "{number}: {number_width} > 40"
+                );
+                assert_eq!(percent.children()[0].size().width, number_width);
+                assert!(time.size().height <= 2. * t.n("font.body.size") * 1.3 + 0.1);
+                for pair in content.children().windows(2) {
+                    let before = pair[0].bounds();
+                    assert!((pair[1].bounds().x - before.x - before.width - 4.).abs() < 0.01);
+                }
+            }
+            assert!(card.bounds().y >= list.size().height + 6.);
+            assert!(sort.bounds().y >= card.bounds().y + card.size().height + 6.);
+            assert_eq!(sort.size().width, 348.);
+            assert!(sort.size().height > 0.);
+            assert!((sort.bounds().y + sort.size().height - body.size().height).abs() < 0.01);
+        }
+    }
+}
+
+#[test]
+fn gallery_select_then_sort_preserves_the_account_and_both_limits() {
+    use iced::{
+        Event, Point, Rectangle, Size,
+        advanced::{
+            Layout, Shell, clipboard, layout, mouse,
+            widget::{Id, Operation, Tree, operation::Focusable},
+        },
+    };
+    #[derive(Default)]
+    struct Capture {
+        controls: Vec<(Id, Rectangle)>,
+        text: Vec<String>,
+    }
+    impl Operation for Capture {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            visit(self)
+        }
+        fn focusable(&mut self, id: Option<&Id>, b: Rectangle, _: &mut dyn Focusable) {
+            self.controls.push((id.unwrap().clone(), b));
+        }
+        fn text(&mut self, _: Option<&Id>, _: Rectangle, text: &str) {
+            self.text.push(text.to_owned());
+        }
+    }
+
+    let mut g = Gallery::default();
+    g.switch_language("ru");
+    let renderer = test_renderer(&g.theme);
+    let bounds = Rectangle::with_size(Size::new(1280., 1600.));
+    let mut tree = Tree::empty();
+    let remaining = ["Codex", "Claude", "Antigravity", "Copilot"];
+    let mut used = remaining;
+    used.reverse();
+    for (order, account, amounts, click) in [
+        (remaining, "Claude", [77., 10.], Some("Codex")),
+        (remaining, "Codex", [0., 63.], Some("ex-sort")),
+        (used, "Codex", [0., 63.], None),
+    ] {
+        let mut el = g.examples(&g.theme);
+        tree.diff(&el);
+        let widget = el.as_widget_mut();
+        let node = widget.layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, bounds.size()),
+        );
+        let mut capture = Capture::default();
+        widget.operate(&mut tree, Layout::new(&node), &renderer, &mut capture);
+        let controls = &capture.controls;
+        for (index, id) in order
+            .into_iter()
+            .chain(["ex-sort", "ex-material"])
+            .enumerate()
+        {
+            assert_eq!(controls[index].0, Id::new(id));
+        }
+        // Press controls expose just their id. The card exposes its real title and both values.
+        assert!(capture.text.iter().any(|s| s == account));
+        for v in amounts {
+            assert!(
+                capture
+                    .text
+                    .contains(&g.i18n.number("format-percent", v, 0))
+            );
+        }
+        let Some(id) = click else { break };
+        let b = controls.iter().find(|(k, _)| *k == Id::new(id)).unwrap().1;
+        let cursor = mouse::Cursor::Available(Point::new(b.x + b.width * 0.75, b.center_y()));
+        let mut messages = vec![];
+        for event in [
+            mouse::Event::ButtonPressed(mouse::Button::Left),
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+        ] {
+            widget.update(
+                &mut tree,
+                &Event::Mouse(event),
+                Layout::new(&node),
+                cursor,
+                &renderer,
+                &mut clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &bounds,
+            );
+        }
+        drop(el);
+        assert_eq!(messages.len(), 1);
+        let _ = g.update(messages.pop().unwrap());
+    }
 }

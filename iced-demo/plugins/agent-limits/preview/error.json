@@ -1,0 +1,17 @@
+{
+  "error": true,
+  "settings": {
+    "display": "remaining"
+  },
+  "clock": "2026-12-13T12:00:00Z",
+  "locale": "ru",
+  "tokens": {},
+  "actions": [
+    {
+      "id": "load-details",
+      "args": [
+        "string"
+      ]
+    }
+  ]
+}
