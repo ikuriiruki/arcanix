@@ -64,28 +64,36 @@ pub fn element<'a, M: Clone + 'a>(
     cx: Ctx<'a>,
     map: impl Fn(UiMsg) -> M + Clone + 'a,
 ) -> Element<'a, M, ArcanixTheme> {
+    element_with_report(view, cx, map).0
+}
+
+fn element_with_report<'a, M: Clone + 'a>(
+    view: &'a View,
+    cx: Ctx<'a>,
+    map: impl Fn(UiMsg) -> M + Clone + 'a,
+) -> (Element<'a, M, ArcanixTheme>, Option<Report>) {
     let t = cx.theme;
-    let content = match view {
-        View::Loading(_) => column![skeleton(t), skeleton(t), skeleton(t)]
+    let result = match view {
+        View::Loading(_) => Ok(column![skeleton(t), skeleton(t), skeleton(t)]
             .spacing(8)
-            .into(),
-        View::Error(_) => error_card(cx),
+            .into()),
+        View::Error(report) => Err(report.clone()),
         View::Ready(root) | View::Stale(root) => {
-            let result = prepare::resolve(root, view, cx).and_then(|(ready, stale)| {
+            prepare::resolve(root, view, cx).and_then(|(ready, stale)| {
                 let body = build(ready, cx, false)?;
                 Ok(if let Some(mark) = stale {
                     column![t.text(CAPTION, mark), body].spacing(6).into()
                 } else {
                     body
                 })
-            });
-            match result {
-                Ok(content) => content,
-                Err(_) => error_card(cx),
-            }
+            })
         }
     };
-    events::window(content, cx.ui).map(map)
+    let (content, report) = match result {
+        Ok(content) => (content, None),
+        Err(report) => (error_card(cx), Some(report)),
+    };
+    (events::window(content, cx.ui).map(map), report)
 }
 
 /// Live 380 px template body, including insets and surface but no shell chrome.
@@ -94,12 +102,25 @@ pub fn panel<'a, M: Clone + 'a>(
     cx: Ctx<'a>,
     map: impl Fn(UiMsg) -> M + Clone + 'a,
 ) -> Element<'a, M, ArcanixTheme> {
-    container(element(view, cx, map))
+    panel_with_report(view, cx, map).0
+}
+
+/// Same panel and the current frame's single error, including failures late
+/// in UI preparation. The body stays a fixed shell error card. Hosts can
+/// localise the report outside the template area; no stale error is stored.
+pub fn panel_with_report<'a, M: Clone + 'a>(
+    view: &'a View,
+    cx: Ctx<'a>,
+    map: impl Fn(UiMsg) -> M + Clone + 'a,
+) -> (Element<'a, M, ArcanixTheme>, Option<Report>) {
+    let (element, report) = element_with_report(view, cx, map);
+    let panel = container(element)
         .class(Surface::Panel)
         .padding(16)
         .width(380)
         .clip(true)
-        .into()
+        .into();
+    (panel, report)
 }
 
 fn error_card(cx: Ctx<'_>) -> El<'static> {

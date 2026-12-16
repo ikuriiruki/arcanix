@@ -374,3 +374,51 @@ fn provenance_follows_actual_component_argument_and_sorted_loop_row() {
         assert_eq!(out[0]["code"], "ui-expr-undefined");
     }
 }
+#[test]
+fn check_uses_real_builtin_themes_and_does_not_hide_later_failures() {
+    // Fixture tokens are proposed style variants, not the semantic theme
+    // consumed by templates. A clean theme read must not cut off rendering.
+    for mode in ["dark", "light"] {
+        let control =
+            format!(r#"<progress if="theme.mode == '{mode}'" expr-amount="data.amount"/>"#);
+        let dir = package(
+            &format!(
+                r#"<column>
+            <text expr-text="theme.mode"/>
+            <text expr-text="theme.accent"/>
+            <text expr-text="theme.levels.ok"/>
+            {control}
+        </column>"#
+            ),
+            "",
+        );
+        fixture(
+            dir.path(),
+            "sample",
+            json!({
+                "data":{"amount":101},
+                "tokens":{"mode":"plugin-override","accent":null,"levels":{}}
+            }),
+        );
+        let output = reports(dir.path(), 1);
+        assert_eq!(output.len(), 1, "{output:?}");
+        assert_eq!(output[0]["code"], "ui-attribute-type");
+        assert_eq!(output[0]["severity"], "error");
+        assert_eq!(output[0]["line"], 5);
+    }
+}
+
+#[test]
+fn missing_theme_path_is_a_fatal_error_not_a_fixture_observation() {
+    let dir = package(r#"<text expr-text="theme.levels.missing"/>"#, "");
+    fixture(
+        dir.path(),
+        "variant",
+        json!({"data":{}, "tokens":{"levels":{"missing":"do not use"}}}),
+    );
+    fixture(dir.path(), "sample", json!({"data":{}}));
+    let output = reports(dir.path(), 1);
+    assert_eq!(output.len(), 1);
+    assert_eq!(output[0]["code"], "ui-expr-undefined");
+    assert_eq!(output[0]["severity"], "error");
+}

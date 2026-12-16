@@ -60,6 +60,7 @@ fn renderer(t: &ArcanixTheme) -> Renderer {
 struct Frame {
     controls: Vec<(Id, Rectangle, bool)>,
     text: Vec<String>,
+    observed: Vec<String>,
     overflow: Vec<String>,
     pixels: Vec<u8>,
     size: Size<u32>,
@@ -67,6 +68,9 @@ struct Frame {
 impl Operation for Frame {
     fn traverse(&mut self, f: &mut dyn FnMut(&mut dyn Operation)) {
         f(self)
+    }
+    fn text(&mut self, _: Option<&Id>, _: Rectangle, label: &str) {
+        self.observed.push(label.to_owned())
     }
     fn focusable(&mut self, id: Option<&Id>, b: Rectangle, s: &mut dyn Focusable) {
         self.controls.push((id.unwrap().clone(), b, s.is_focused()));
@@ -836,7 +840,7 @@ fn fixture_and_window_choices_expose_distinct_labels_and_full_selection() {
         send(&mut p, Msg::Window(window.into()));
         // The entire selector uses the real sidebar and its laid-out labels,
         // not only the abbreviation generator.
-        let frame = draw(p.controls(), &p.theme, Size::new(415., 850.), true);
+        let frame = draw(p.controls(None), &p.theme, Size::new(415., 850.), true);
         assert!(
             frame.text.contains(&isolated(fixture, 255)),
             "{:?}",
@@ -868,4 +872,54 @@ fn fixture_and_window_choices_expose_distinct_labels_and_full_selection() {
             "{labels:?}"
         );
     }
+}
+#[test]
+fn prepare_failure_has_matching_diagnostics_and_clears_on_recovery() {
+    let dir = copy_reference();
+    std::fs::write(
+        dir.path().join("ui/popup.xml"),
+        format!(
+            r#"<window format="1" kind="popup" local='{{"selected":"claude"}}'
+                local-types='{{"selected":"string"}}'><column>
+                <text text="no partial output"/>
+                {}
+            </column></window>"#,
+            r#"<text text-id="large"/>"#.repeat(300)
+        ),
+    )
+    .unwrap();
+    for (tag, text) in [
+        ("en", "A".repeat(1024)),
+        ("ru", "Короткая строка".to_owned()),
+    ] {
+        let path = dir.path().join(format!("languages/{tag}/main.ftl"));
+        let src = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(path, format!("{src}\nlarge = {text}\n")).unwrap();
+    }
+    let mut p = ready(&[dir.path().to_str().unwrap(), "--lang", "en"]);
+    assert!(matches!(p.rendered.as_deref(), Some(View::Ready(_))));
+    assert!(p.reports.is_empty());
+    let before = full(&p);
+    assert!(
+        before.observed.contains(&p.tr("ui-error-state")),
+        "{:?}",
+        before.observed
+    );
+    assert!(!before.observed.iter().any(|s| s == "no partial output"));
+    assert!(
+        before.observed.iter().any(|s| s.contains("ui-budget")
+            && s.contains("ui/popup.xml")
+            && s.contains(&p.tr("error-ui-budget"))),
+        "{:?}",
+        before.observed
+    );
+    assert!(!before.observed.contains(&p.tr("preview-clean")));
+    let epoch = p.session().state.epoch().unwrap().clone();
+    send(&mut p, Msg::Language(RU));
+    assert_eq!(p.session().state.epoch(), Some(&epoch));
+    let after = full(&p);
+    assert!(after.observed.contains(&"Короткая строка".to_owned()));
+    assert!(!after.observed.contains(&p.tr("ui-error-state")));
+    assert!(!after.observed.iter().any(|s| s.contains("ui-budget")));
+    assert!(after.observed.contains(&p.tr("preview-clean")));
 }

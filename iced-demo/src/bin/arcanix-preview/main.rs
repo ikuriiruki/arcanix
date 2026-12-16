@@ -15,7 +15,7 @@ use orbit_settings::{
         view::{self, Ctx, UiMsg, ViewState},
     },
     theme::{
-        ArcanixTheme, FONTS, Icon, Library, Surface,
+        ArcanixTheme, BUILTIN, FONTS, Icon, Library, Surface,
         widget::{backdrop, chrome_options, chrome_press},
     },
 };
@@ -36,13 +36,13 @@ mod limits_panel;
 mod tests;
 
 const SIZE: Size = Size::new(964., 704.);
-const DARK: &str = "arcanix"; // i18n-ignore: built-in theme key
-const LIGHT: &str = "arcanix-light"; // i18n-ignore: built-in theme key
+const DARK: &str = BUILTIN[0];
+const LIGHT: &str = BUILTIN[1];
 const RU: &str = stringify!(ru);
 const EN: &str = stringify!(en);
 const XA: &str = "en-XA"; // i18n-ignore: pseudo-locale tag
 const LANGS: [&str; 3] = [RU, EN, XA];
-const THEMES: [&str; 2] = [DARK, LIGHT];
+const THEMES: [&str; 2] = BUILTIN;
 const BODY: &str = stringify!(body);
 const STRONG: &str = stringify!(strong);
 const CAPTION: &str = stringify!(caption);
@@ -110,31 +110,6 @@ fn localise(lang: &str) -> Localiser {
 fn builtin(id: &str) -> ArcanixTheme {
     let loaded = Library::scan(&[]).0.load(id);
     ArcanixTheme::from_loaded(&loaded, Default::default()).unwrap()
-}
-// Always derive the read-only semantic roots from the active shell theme.
-// Fixture-provided variant tokens are not shell style overrides.
-fn semantics(t: &ArcanixTheme) -> Value {
-    let mut root = serde_json::Map::new();
-    let mode = if t.light() {
-        stringify!(light)
-    } else {
-        stringify!(dark)
-    };
-    root.insert(stringify!(mode).into(), mode.into());
-    root.insert(ACCENT.into(), t.value(ACCENT).clone());
-    let mut levels = serde_json::Map::new();
-    for key in [
-        stringify!(ok),
-        stringify!(warn),
-        stringify!(critical),
-        stringify!(neutral),
-    ] {
-        let [r, g, b, a] = t.c(&format!("level.{key}")).into_rgba8(); // i18n-ignore: DS level tokens
-        let color = format!("#{r:02X}{g:02X}{b:02X}{a:02X}"); // i18n-ignore: hexadecimal RGBA
-        levels.insert(key.into(), color.into());
-    }
-    root.insert(stringify!(levels).into(), Value::Object(levels));
-    Value::Object(root)
 }
 
 struct Session {
@@ -235,7 +210,7 @@ struct Preview {
     active: Option<Epoch>,
     pending: Option<Job>,
     theme: ArcanixTheme,
-    tokens: Value,
+    semantic_theme: Value,
     lang: &'static str,
     l: Localiser,
     effects: VecDeque<Record>,
@@ -299,7 +274,7 @@ impl Preview {
             })
             .unwrap_or(EN);
         let theme = builtin(opts.theme.unwrap_or(DARK));
-        let tokens = semantics(&theme);
+        let semantic_theme = theme.plugin_values();
         let session = Session {
             state: WindowState::new(&pkg.windows[&window]),
             ui: ViewState::new(&pkg.images),
@@ -318,7 +293,7 @@ impl Preview {
             active: None,
             pending: None,
             theme,
-            tokens,
+            semantic_theme,
             lang,
             l: localise(lang),
             effects: VecDeque::new(),
@@ -351,7 +326,7 @@ impl Preview {
             window: self.window.clone(),
             fixture: self.fixture.clone(),
             local: session.state.local.clone(),
-            theme: self.tokens.clone(),
+            theme: self.semantic_theme.clone(),
             check: self.generation == 1,
         };
         if self.active.is_some() {
@@ -414,7 +389,7 @@ impl Preview {
             epoch: &epoch,
             snapshot: &f.snapshot,
             settings: &f.settings,
-            theme: &self.tokens,
+            theme: &self.semantic_theme,
             actions: &f.actions,
         };
         match msg.dispatch(&mut s.state, &self.pkg, &cx, &s.ui) {
@@ -472,7 +447,7 @@ impl Preview {
             }
             Msg::Theme(id) if THEMES.contains(&id) && self.theme.light() != (id == LIGHT) => {
                 self.theme = builtin(id);
-                self.tokens = semantics(&self.theme);
+                self.semantic_theme = self.theme.plugin_values();
                 self.request()
             }
             _ => None,
@@ -501,25 +476,41 @@ impl Preview {
     fn tr(&self, id: &str) -> String {
         self.l.t(id, &[])
     }
+    #[cfg(test)]
     fn panel(&self) -> El<'_> {
+        self.panel_with_report().0
+    }
+
+    fn panel_with_report(&self) -> (El<'_>, Option<Report>) {
         let s = self.session();
         let (Some(v), Some(epoch)) = (&self.rendered, s.state.epoch()) else {
-            return container(self.theme.text(BODY, self.tr("preview-loading")))
-                .class(Surface::Panel)
-                .width(380)
-                .padding(16)
-                .into();
+            return (
+                container(self.theme.text(BODY, self.tr("preview-loading")))
+                    .class(Surface::Panel)
+                    .width(380)
+                    .padding(16)
+                    .into(),
+                None,
+            );
         };
+        let fixture = &self.pkg.fixtures[&self.fixture];
         let cx = Ctx {
             theme: &self.theme,
             l: &self.l,
             strings: &self.pkg.strings,
             images: &self.pkg.images,
             state: &s.state,
-            now: self.pkg.fixtures[&self.fixture].clock,
+            now: fixture.clock,
             ui: &s.ui,
         };
-        view::panel(v, cx, move |msg| Msg::Template(epoch.clone(), msg))
+        let (panel, mut report) =
+            view::panel_with_report(v, cx, move |msg| Msg::Template(epoch.clone(), msg));
+        // A declared unavailable fixture is a valid demonstration state,
+        // not an authored error. Other worker or UI errors do belong here.
+        if matches!(fixture.snapshot, Snapshot::Error) {
+            report = None;
+        }
+        (panel, report)
     }
 
     fn header(&self) -> El<'_> {
@@ -555,7 +546,7 @@ impl Preview {
         .into()
     }
 
-    fn framed(&self) -> El<'_> {
+    fn framed<'a>(&'a self, panel: El<'a>) -> El<'a> {
         let t = &self.theme;
         let m = &self.pkg.manifest;
         let identity = column![
@@ -587,7 +578,7 @@ impl Preview {
         // templates, so custom widgets cannot paint onto the host frame.
         let viewport = iced::widget::stack![
             Space::new().width(380).height(Fill),
-            scrollable(self.panel()).height(Fill).width(380)
+            scrollable(panel).height(Fill).width(380)
         ]
         .clip(true);
         column![frame, viewport].width(380).spacing(8).into()
@@ -618,7 +609,7 @@ impl Preview {
             options
         }
     }
-    fn controls(&self) -> El<'_> {
+    fn controls(&self, active_error: Option<&Report>) -> El<'_> {
         let t = &self.theme;
         let theme = chrome_options(
             t,
@@ -688,14 +679,6 @@ impl Preview {
             effects = effects.push(logline(line));
         }
         let mut diagnostics = column![t.text(TITLE, self.tr("preview-diagnostics"))].spacing(8);
-        let active_error = match self.rendered.as_deref() {
-            Some(View::Error(r))
-                if !matches!(self.pkg.fixtures[&self.fixture].snapshot, Snapshot::Error) =>
-            {
-                Some(r)
-            }
-            _ => None,
-        };
         let reports = self
             .last_error
             .iter()
@@ -741,12 +724,13 @@ impl Preview {
         .into()
     }
     fn view(&self) -> El<'_> {
+        let (panel, report) = self.panel_with_report();
         let body = container(
             column![
                 self.header(),
                 row![
-                    container(self.framed()).center_x(Fill).height(Fill),
-                    self.controls()
+                    container(self.framed(panel)).center_x(Fill).height(Fill),
+                    self.controls(report.as_ref())
                 ]
                 .spacing(20)
                 .height(Fill)

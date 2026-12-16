@@ -231,10 +231,9 @@ impl<'a> EvalContext<'a> {
 
     pub(super) fn observe_fixture(&mut self) {
         self.track_fixture = true;
-        for name in [stringify!(data), stringify!(theme)] {
-            if let Some(value) = self.roots.get_mut(name) {
-                *value = vm::fixture_container(std::mem::take(value));
-            }
+        // A missing theme key is a template error regardless of fixture.
+        if let Some(value) = self.roots.get_mut(stringify!(data)) {
+            *value = vm::fixture_container(std::mem::take(value));
         }
     }
 
