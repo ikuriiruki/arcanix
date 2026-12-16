@@ -347,6 +347,7 @@ error-ui-english-required = English plugin strings are required
 error-ui-xml = Invalid or unsupported XML in the plugin interface
 error-ui-xml-dtd = Document type declarations are not allowed in plugin XML
 error-ui-budget = Plugin UI rendering budget exceeded
+error-ui-unavailable = Plugin data is unavailable
 error-ui-expr-syntax = Invalid expression
 error-ui-expr-root = Unknown name in this scope
 error-ui-expr-filter = Unknown expression filter

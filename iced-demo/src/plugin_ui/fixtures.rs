@@ -188,6 +188,12 @@ impl<'a> Source<'a> {
 }
 
 pub fn check_data(v: &Value) -> Result<(), Report> {
+    checked_data_size(v).map(|_| ())
+}
+
+/// The renderer also needs the encoded size before copying a checked root
+/// into the VM. Return the count from the same validation pass.
+pub(super) fn checked_data_size(v: &Value) -> Result<usize, Report> {
     fn fits(v: &Value, depth: usize, keys: &mut usize, nodes: &mut usize) -> bool {
         let Some(n) = nodes.checked_sub(1) else {
             return false;
@@ -215,12 +221,11 @@ pub fn check_data(v: &Value) -> Result<(), Report> {
     }
     let mut keys = DATA_KEYS;
     let mut nodes = DATA_TOTAL;
-    if !fits(v, 0, &mut keys, &mut nodes)
-        || serde_json::to_writer(BytesLeft(DATA_TOTAL), v).is_err()
-    {
+    let mut left = BytesLeft(DATA_TOTAL);
+    if !fits(v, 0, &mut keys, &mut nodes) || serde_json::to_writer(&mut left, v).is_err() {
         return Err(Report::new(DiagKind::UiLimit, ""));
     }
-    Ok(())
+    Ok(DATA_TOTAL - left.0)
 }
 
 // The byte cap is applied at read time. Also bound nesting before allocating a

@@ -597,3 +597,4 @@ mod xml_registry;
 mod compiler;
 mod expr;
 mod handler;
+mod render;

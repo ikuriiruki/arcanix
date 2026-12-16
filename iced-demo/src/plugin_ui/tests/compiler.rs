@@ -5,7 +5,7 @@ use crate::{
 };
 
 #[cfg(test)]
-mod builders {
+pub(super) mod builders {
     use super::*;
     pub fn popup(body: &str) -> PackageFiles {
         let d = package(MANIFEST);

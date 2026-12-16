@@ -164,6 +164,17 @@ impl RenderBudget {
         self.charge(1 + bytes.div_ceil(32) as u64)
     }
 
+    /// Each UI pass (including language changes) resumes the worker's
+    /// remaining allowance once, not once per label or subtree.
+    pub(super) fn continuation(&self) -> Self {
+        Self {
+            nodes_left: 0,
+            retained_left: self.retained_left,
+            text_left: self.text_left,
+            ..Self::limited(self.remaining())
+        }
+    }
+
     pub fn text_left(&self) -> usize {
         self.text_left
     }
@@ -184,14 +195,37 @@ impl<'a> EvalContext<'a> {
         settings: &'a Settings,
         theme: &Value,
     ) -> Result<Self, ExprError> {
-        let mut ctx = Self {
-            roots: BTreeMap::new(),
-            settings,
-        };
-        ctx.bind(stringify!(data), data)?;
-        ctx.bind(stringify!(local), local)?;
-        ctx.bind(stringify!(theme), theme)?;
-        Ok(ctx)
+        Self::roots(data, local, settings, theme, |_| Ok(()))
+    }
+
+    pub(super) fn roots(
+        data: &Value,
+        local: &Value,
+        settings: &'a Settings,
+        theme: &Value,
+        mut charge: impl FnMut(usize) -> Result<(), ExprError>,
+    ) -> Result<Self, ExprError> {
+        let mut roots = BTreeMap::new();
+        for (name, value) in [
+            (stringify!(data), data),
+            (stringify!(local), local),
+            (stringify!(theme), theme),
+        ] {
+            let bytes = super::fixtures::checked_data_size(value)
+                .map_err(|e| ExprError::new(e.diag.kind))?;
+            charge(bytes)?;
+            roots.insert(name.into(), VmValue::from_serialize(value));
+        }
+        Ok(Self { roots, settings })
+    }
+
+    /// Only binding names are copied; VM containers and the settings
+    /// reference are shared, regardless of snapshot size.
+    pub(super) fn fork(&self, budget: &mut RenderBudget) -> Result<Self, ExprError> {
+        for name in self.roots.keys() {
+            budget.charge(1 + name.len().div_ceil(32) as u64)?;
+        }
+        Ok(self.clone())
     }
 
     /// Check once at the conversion boundary, never per expression or path.
@@ -230,6 +264,8 @@ struct Program {
 
 #[derive(Debug, Default)]
 pub struct Exprs {
+    #[cfg(test)]
+    evaluations: AtomicU64,
     programs: Vec<Program>,
     // No defaults or values: just declared names and their secrecy.
     fields: BTreeMap<String, bool>,
@@ -299,12 +335,19 @@ impl Exprs {
         Ok(id)
     }
 
+    #[cfg(test)]
+    pub(super) fn evaluation_count(&self) -> u64 {
+        self.evaluations.load(Ordering::Relaxed)
+    }
+
     pub fn eval(
         &self,
         id: ExprId,
         ctx: &EvalContext<'_>,
         budget: &mut RenderBudget,
     ) -> Result<Value, ExprError> {
+        #[cfg(test)]
+        self.evaluations.fetch_add(1, Ordering::Relaxed);
         let p = self
             .programs
             .get(id.0 as usize)

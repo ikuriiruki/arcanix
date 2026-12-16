@@ -8,6 +8,7 @@ pub mod limits;
 mod manifest;
 mod package;
 pub mod registry;
+pub mod render;
 mod settings;
 mod strings;
 #[cfg(test)]
@@ -22,6 +23,7 @@ pub use images::*;
 pub use manifest::*;
 pub use package::*;
 pub use registry::*;
+pub use render::*;
 pub use settings::Settings;
 pub use strings::PluginStrings;
 pub use xml::*;
