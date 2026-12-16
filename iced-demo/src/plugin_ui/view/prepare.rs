@@ -109,6 +109,71 @@ fn single_line(text: String) -> String {
     text.replace(['\r', '\n', '\u{2028}', '\u{2029}'], " ")
 }
 
+// The reference detail row has a 182 px flexible region, split 11:10.
+// Fit the primary label before optional secondary text. Measure actual
+// shaped text, not scalar counts. Only shorten strings already charged to
+// the shared output budget, including the bytes of the ellipsis.
+fn fit_detail(t: &ArcanixTheme, title: &mut String, secondary: &mut String) {
+    use iced::advanced::text::{self, Paragraph};
+    type P = <iced::Renderer as text::Renderer>::Paragraph;
+    let fit = |label: &mut String, role, width: f32| {
+        let size = if role == STRONG {
+            t.n("font.strong.size") // i18n-ignore: DS font size
+        } else {
+            t.n("font.body.size") // i18n-ignore: DS font size
+        };
+        let measure = |content: &str| {
+            P::with_text(text::Text {
+                content,
+                bounds: iced::Size::INFINITE,
+                size: iced::Pixels(size),
+                font: t.font(role),
+                line_height: Default::default(),
+                align_x: Default::default(),
+                align_y: iced::alignment::Vertical::Top,
+                shaping: text::Shaping::Advanced,
+                wrapping: text::Wrapping::None,
+            })
+            .min_width()
+        };
+        let natural = measure(label);
+        if natural <= width {
+            return Some(natural);
+        }
+        let mut best = String::new();
+        if let Some(mut end) = label.len().checked_sub('…'.len_utf8()) {
+            let mut start = 0;
+            while start <= end {
+                let mid = start + (end - start) / 2;
+                let prefix = label[..label.floor_char_boundary(mid)].trim_end();
+                let mut candidate = prefix.to_owned();
+                candidate.push('…');
+                if measure(&candidate) <= width {
+                    best = candidate;
+                    start = mid + 1;
+                } else if mid > 0 {
+                    end = mid - 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        *label = best;
+        None
+    };
+    let width = 182. * 11. / 21.;
+    if let Some(used) = fit(title, STRONG, width) {
+        if !secondary.is_empty() {
+            fit(secondary, BODY, width - used);
+            if matches!(secondary.as_str(), "…" | " ·…") {
+                secondary.clear()
+            }
+        }
+    } else {
+        secondary.clear();
+    }
+}
+
 // Keep the boundary between the two clock units where possible, even
 // when bidi isolation prevents the paragraph engine's word fallback.
 // 182 px remain for the two flexible columns of the 380 px reference.
@@ -307,6 +372,7 @@ impl<'a> Pass<'a> {
                             .map_err(|e| n.site.report(e.kind))?;
                         p.secondary.insert_str(0, " · ");
                     }
+                    fit_detail(self.cx.theme, &mut p.title, &mut p.secondary);
                     let reset = prop(stringify!(reset))
                         .and_then(parse_utc)
                         .ok_or_else(bad)?;

@@ -410,3 +410,24 @@ check-cli-output-failed = Не удалось записать результа�
 ui-error-state = Содержимое плагина недоступно
 ui-stale-state = Показаны последние доступные данные
 ui-timer-unavailable = Таймер недоступен
+
+## Предпросмотр плагинов
+preview-title = Arcanix · Предпросмотр плагина
+preview-usage = Использование: arcanix-preview <папка> [--window popup] [--fixture default] [--theme arcanix|arcanix-light] [--lang ru|en|en-XA]
+preview-window-missing = В пакете нет подходящего окна.
+preview-fixture-missing = В пакете нет подходящего набора данных.
+preview-plugin = Плагин
+preview-window = Окно
+preview-fixture = Набор данных
+preview-theme = Тема
+preview-language = Язык
+preview-effects = Эффекты
+preview-empty-log = Выберите строку, чтобы увидеть эффект. Команды не выполняются.
+preview-diagnostics = Диагностика
+preview-clean = Проблем не найдено
+preview-loading = Загрузка…
+preview-action = Действие · { $id } · { $row } · r{ $revision }
+preview-open = Открыть · { $window }
+preview-pending = Проверка пакета…
+preview-more = Ещё сообщений: { $count }
+preview-locale = en-XA

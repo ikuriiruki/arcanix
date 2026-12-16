@@ -2,7 +2,6 @@ use crate::theme::Diagnostic;
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use std::time::Duration;
 use unic_langid::LanguageIdentifier as Tag;
-#[cfg(test)]
 mod pseudo;
 pub enum Arg {
     N(f64),
@@ -52,11 +51,17 @@ impl Localiser {
     pub fn new(selected: &str, os: &[String], packs: &PackSet) -> Self {
         #[cfg(test)]
         if selected == "en-XA" {
-            let mut l = packs.build("en", os);
-            l.langs[0].0 = selected.parse().unwrap();
-            return l;
+            return Self::pseudo(packs);
         }
         packs.build(selected, os)
+    }
+
+    /// Opt-in developer locale. Normal OS and user language lookup must
+    /// never turn on pseudo-localisation implicitly.
+    pub fn pseudo(packs: &PackSet) -> Self {
+        let mut l = packs.build("en", &[]);
+        l.langs[0].0 = "en-XA".parse().unwrap();
+        l
     }
     pub fn tag(&self) -> &Tag {
         &self.langs[0].0
@@ -73,7 +78,6 @@ impl Localiser {
     }
 
     pub(crate) fn plugin_text(&self, text: String) -> String {
-        #[cfg(test)]
         if self.tag().to_string() == "en-XA" {
             return pseudo::pseudo(&text);
         }
@@ -122,7 +126,6 @@ impl Localiser {
                 let mut errors = vec![];
                 let s = b.format_pattern(b.get_message(id)?.value()?, Some(&a), &mut errors);
                 if errors.is_empty() && s.len() <= 4096 {
-                    #[cfg(test)]
                     if _tag.to_string() == "en-XA" {
                         return Some(pseudo::pseudo(&s));
                     }

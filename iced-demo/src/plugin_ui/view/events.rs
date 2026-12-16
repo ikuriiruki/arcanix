@@ -437,11 +437,17 @@ impl Widget<UiMsg, ArcanixTheme, Renderer> for Gate<'_> {
                 );
                 // No eligible target accepted a down or completed a release.
                 if inner.is_empty() {
-                    shell.publish(if mouse_down {
-                        UiMsg::Blur
-                    } else {
-                        UiMsg::Cancel
-                    })
+                    // Clicking host controls outside the template cancels
+                    // the gesture but must not detach the logical row focus
+                    // (e.g. when changing languages). Window focus loss
+                    // still sends Blur unconditionally above.
+                    shell.publish(
+                        if mouse_down && cursor.is_over(l.bounds()) && cursor.is_over(*vp) {
+                            UiMsg::Blur
+                        } else {
+                            UiMsg::Cancel
+                        },
+                    )
                 }
                 shell.merge(inner, |m| m);
                 if mouse_up {

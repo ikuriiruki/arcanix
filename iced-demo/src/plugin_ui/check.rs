@@ -19,6 +19,13 @@ pub fn check(root: &Path) -> Vec<Report> {
         return reports;
     };
 
+    check_compiled(&pkg, &mut reports);
+    reports
+}
+
+/// Append fixture checks to a successful compilation's diagnostics. The
+/// preview checks exactly the same package it displays, without reopening it.
+pub fn check_compiled(pkg: &super::Package, reports: &mut Vec<Report>) {
     // Both maps are ordered and bounded by the package limits. Each render
     // returns at most one error. Do not flood the CLI with identical reports
     // when several fixtures exercise the same source site and call chain.
@@ -32,7 +39,7 @@ pub fn check(root: &Path) -> Vec<Report> {
                 settings: &fixture.settings,
                 theme: &fixture.tokens,
             };
-            let View::Error(report) = render_fixture(&pkg, name, &scope) else {
+            let View::Error(report) = render_fixture(pkg, name, &scope) else {
                 continue;
             };
             if matches!(fixture.snapshot, Snapshot::Error)
@@ -61,5 +68,4 @@ pub fn check(root: &Path) -> Vec<Report> {
             }
         }
     }
-    reports
 }

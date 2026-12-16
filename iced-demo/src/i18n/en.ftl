@@ -400,3 +400,24 @@ check-cli-output-failed = Could not write the checker output
 ui-error-state = Plugin content unavailable
 ui-stale-state = Showing the last available data
 ui-timer-unavailable = Timer unavailable
+
+## Standalone plugin preview
+preview-title = Arcanix · Plugin preview
+preview-usage = Usage: arcanix-preview <dir> [--window popup] [--fixture default] [--theme arcanix|arcanix-light] [--lang ru|en|en-XA]
+preview-window-missing = No matching window in this package.
+preview-fixture-missing = No matching fixture in this package.
+preview-plugin = Plugin
+preview-window = Window
+preview-fixture = Fixture
+preview-theme = Theme
+preview-language = Language
+preview-effects = Effects
+preview-empty-log = Select a row to see its effect. Nothing is executed.
+preview-diagnostics = Diagnostics
+preview-clean = No issues found
+preview-loading = Loading…
+preview-action = Action · { $id } · { $row } · r{ $revision }
+preview-open = Open · { $window }
+preview-pending = Checking package…
+preview-more = More diagnostics: { $count }
+preview-locale = en-XA

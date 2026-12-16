@@ -170,6 +170,7 @@ pub struct WindowState {
     types: BTreeMap<String, LocalType>,
     epoch: Option<Epoch>,
     active: Active,
+    needs_render: bool,
     next_key: u64,
     lists: BTreeMap<FocusKey, Rows>,
     armed: Option<Press>,
@@ -191,6 +192,7 @@ impl WindowState {
                 .collect(),
             epoch: None,
             active: Active::default(),
+            needs_render: false,
             next_key: 0,
             lists: BTreeMap::new(),
             armed: None,
@@ -200,6 +202,12 @@ impl WindowState {
 
     pub fn epoch(&self) -> Option<&Epoch> {
         self.epoch.as_ref()
+    }
+
+    /// Captures and the active control order were invalidated. Required
+    /// even if a change handler restored the pre-edit local value.
+    pub fn needs_render(&self) -> bool {
+        self.needs_render
     }
 
     pub fn iced_key(&self, id: &FocusKey) -> Option<u64> {
@@ -246,6 +254,7 @@ impl WindowState {
         self.revision = epoch.revision;
         self.epoch = Some(epoch);
         self.active = active;
+        self.needs_render = false;
         self.focus = self
             .focus
             .take()
@@ -326,6 +335,7 @@ impl WindowState {
     /// enabled flags must be refreshed after a local mutation.
     fn invalidate(&mut self) {
         self.cancel();
+        self.needs_render = true;
         self.active.targets.clear();
         self.active.order.clear();
     }
