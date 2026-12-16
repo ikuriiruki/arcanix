@@ -71,6 +71,8 @@ impl WindowKind {
 
 #[derive(Debug)]
 pub struct Template {
+    /// Unique to this compiled window, including its package revision.
+    pub(super) identity: Identity,
     pub kind: WindowKind,
     pub root: TNode,
     pub local: Vec<LocalDecl>,
@@ -288,6 +290,7 @@ pub fn compile_with_schema(
         match c.body(&unit.root) {
             Ok((root, local_uses)) => {
                 let template = Template {
+                    identity: Identity::default(),
                     kind: unit.kind,
                     root,
                     local: std::mem::take(&mut unit.local),

@@ -11,6 +11,7 @@ mod package;
 pub mod registry;
 pub mod render;
 mod settings;
+pub mod state;
 mod strings;
 #[cfg(test)]
 mod tests;
@@ -27,11 +28,25 @@ pub use package::*;
 pub use registry::*;
 pub use render::*;
 pub use settings::Settings;
+pub use state::{Activation, Effect, Epoch, Gesture, RunContext, WindowState};
 pub use strings::PluginStrings;
 pub use xml::*;
 
 use crate::theme::{DiagKind, Diagnostic};
 use std::ops::Range;
+
+/// A capability belongs to a particular allocation. Equality by pointer is
+/// safe here: the token itself keeps that allocation alive. No counters to
+/// wrap, global state, hashes or addresses converted to integers.
+#[derive(Clone, Debug, Default)]
+struct Identity(std::sync::Arc<()>);
+
+impl PartialEq for Identity {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for Identity {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {

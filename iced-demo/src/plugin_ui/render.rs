@@ -39,6 +39,12 @@ pub enum View {
 }
 
 impl View {
+    pub(super) fn belongs_to(&self, t: &Template) -> bool {
+        self.root()
+            .and_then(|n| n.receipt.as_ref())
+            .is_some_and(|r| r.template == t.identity)
+    }
+
     pub fn root(&self) -> Option<&VNode> {
         match self {
             Self::Ready(n) | Self::Stale(n) | Self::Loading(n) => Some(n),
@@ -66,6 +72,7 @@ impl View {
 
 #[derive(Debug)]
 struct Receipt {
+    template: Identity,
     collections: Vec<Collection>,
     budget: RenderBudget,
 }
@@ -139,6 +146,8 @@ pub enum VText {
 
 #[derive(Clone, Debug)]
 pub struct HandlerRef {
+    /// Clones refer to this expansion only, even after a same-key refresh.
+    pub(super) identity: Identity,
     pub element: FocusKey,
     pub template: String,
     pub event: &'static str,
@@ -300,6 +309,7 @@ fn render_snapshot(pkg: &Package, window: &str, scope: &Scope<'_>, fixture: bool
         base,
         keys: vec![],
         receipt: Receipt {
+            template: t.identity.clone(),
             budget,
             collections: vec![],
         },
@@ -512,6 +522,7 @@ impl<'a> Renderer<'a> {
                     let name = f.path.last().ok_or_else(|| f.error(site, UiRoot))?;
                     self.retain(f, site, name.len())?;
                     let h = HandlerRef {
+                        identity: Identity::default(),
                         element: self.identity(f, site)?,
                         template: name.clone(),
                         handler_id: u32::try_from(site.range.start)
