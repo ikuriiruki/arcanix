@@ -1,0 +1,21 @@
+<window format="1" kind="popup"
+        local='{"selected":"claude","sort":"remaining"}'
+        local-types='{"selected":"string","sort":"remaining|used"}'>
+  <column gap="s">
+    <list gap="s">
+      <account-row for="a in data.accounts | sort(local.sort)" key="a.id" prop-account="a"/>
+    </list>
+    <card gap="l" if="local.selected != none and (data.details[local.selected] | default(none)) != none">
+      <row>
+        <text role="title" expr-text="data.details[local.selected].name"/>
+        <spacer/>
+        <text tone="secondary" text-id="limits-remaining"/>
+      </row>
+      <limit prop-record="data.details[local.selected].session" prop-week="false"/>
+      <limit prop-record="data.details[local.selected].week" prop-week="true"/>
+    </card>
+    <segments bind-value="local.sort"
+              values='["remaining","used"]'
+              labels='["limits-sort-remaining","limits-sort-used"]'/>
+  </column>
+</window>

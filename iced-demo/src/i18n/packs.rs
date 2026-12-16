@@ -283,10 +283,10 @@ use fluent_syntax::ast::*;
 fn valid(
     p: &Pattern<&str>,
     theme: bool,
-    allowed: &[&str],
+    allowed: Option<&[&str]>,
     names: &std::collections::HashSet<(bool, &str)>,
 ) -> bool {
-    let variable = |e: &InlineExpression<&str>| matches!(e,InlineExpression::VariableReference{id} if allowed.contains(&id.name));
+    let variable = |e: &InlineExpression<&str>| matches!(e,InlineExpression::VariableReference{id} if allowed.is_none_or(|a| a.contains(&id.name)));
     p.elements.iter().all(|e| match e {
         PatternElement::TextElement { .. } => true,
         PatternElement::Placeable {
@@ -386,6 +386,7 @@ struct Cost<'a> {
     bytes: usize,
     slots: usize,
     refs: Vec<Key<'a>>,
+    variables: Vec<&'a str>,
 }
 impl<'a> Cost<'a> {
     fn add(&mut self, p: &Pattern<&'a str>) {
@@ -396,7 +397,10 @@ impl<'a> Cost<'a> {
                     self.slots += 1;
                     self.bytes += 6;
                     match expression {
-                        Expression::Select { variants, .. } => {
+                        Expression::Select { selector, variants } => {
+                            if let InlineExpression::VariableReference { id } = selector {
+                                self.variables.push(id.name);
+                            }
                             for v in variants {
                                 self.add(&v.value)
                             }
@@ -406,6 +410,10 @@ impl<'a> Cost<'a> {
                         }
                         Expression::Inline(InlineExpression::TermReference { id, .. }) => {
                             self.refs.push((true, id.name))
+                        }
+                        Expression::Inline(InlineExpression::VariableReference { id }) => {
+                            self.variables.push(id.name);
+                            self.bytes += 12;
                         }
                         _ => self.bytes += 12,
                     }
@@ -444,59 +452,142 @@ fn estimate<'a>(
     memo.insert(k, value);
     value
 }
+type Schema<'a> = BTreeMap<&'a str, Vec<&'a str>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FilterIssue {
+    Invalid,
+    Duplicate,
+    Unknown,
+    Arguments,
+}
+
+// The application and theme paths still drop individual entries. Plugin data
+// is a build input: fail the whole language instead of silently dropping it.
 fn filter_files<'a>(
     sources: impl Iterator<Item = (&'a str, &'a str)>,
     theme: bool,
     parent: &'a str,
     d: &mut Vec<Diagnostic>,
 ) -> (FluentResource, Origins) {
-    let mut entries = BTreeMap::new();
-    let mut report = |file: &str, id: &str| {
-        if d.len() < 100 {
-            d.push(
-                Diagnostic::new(DiagKind::FtlEntryDropped)
-                    .arg("file", file)
-                    .arg("id", id),
-            )
+    let (resource, files, _) = filter_by_schema(
+        sources,
+        theme,
+        parent,
+        Some(&SCHEMA),
+        false,
+        |file, id, _, _| {
+            if d.len() < 100 {
+                d.push(
+                    Diagnostic::new(DiagKind::FtlEntryDropped)
+                        .arg("file", file)
+                        .arg("id", id),
+                )
+            }
+        },
+    );
+    (resource, files)
+}
+
+type FilterError<'a> = (&'a str, std::ops::Range<usize>, FilterIssue);
+
+/// No schema means derive English parameters from this plugin's own graph.
+/// The result borrows only from bounded, validated sources, never from SCHEMA.
+pub(crate) fn filter_plugin<'a>(
+    sources: &[(&'a str, &'a str)],
+    english: Option<&Schema<'_>>,
+) -> Result<(FluentResource, Schema<'a>), FilterError<'a>> {
+    let mut error = None;
+    let (resource, _, schema) = filter_by_schema(
+        sources.iter().copied(),
+        false,
+        "",
+        english,
+        true,
+        |file, _, range, kind| {
+            error.get_or_insert((file, range, kind));
+        },
+    );
+    match error {
+        Some(e) => Err(e),
+        None => Ok((resource, schema)),
+    }
+}
+
+// Only called after estimate: at most sixteen expanded placeables.
+fn parameters<'a>(k: Key<'a>, graph: &BTreeMap<Key<'a>, Cost<'a>>, args: &mut Vec<&'a str>) {
+    if let Some(c) = graph.get(&k) {
+        args.extend_from_slice(&c.variables);
+        for &r in &c.refs {
+            parameters(r, graph, args);
         }
-    };
+    }
+}
+
+fn filter_by_schema<'a>(
+    sources: impl Iterator<Item = (&'a str, &'a str)>,
+    theme: bool,
+    parent: &'a str,
+    schema: Option<&Schema<'_>>,
+    plugin: bool,
+    mut report: impl FnMut(&'a str, &str, std::ops::Range<usize>, FilterIssue),
+) -> (FluentResource, Origins, Schema<'a>) {
+    use FilterIssue::*;
+    let mut entries = BTreeMap::new();
     for (file, src) in sources.chain(std::iter::once(("", parent))) {
         if !file.is_empty() && !bounded(src) {
-            report(file, "*");
+            report(file, "*", 0..0, Invalid);
             continue;
         }
-        let parsed = fluent_syntax::parser::parse(src).unwrap_or_else(|(a, _)| a);
+        let parsed = fluent_syntax::parser::parse(src).unwrap_or_else(|(a, errors)| {
+            if plugin && let Some(e) = errors.first() {
+                report(file, "*", e.pos.clone(), Invalid);
+            }
+            a
+        });
         for e in parsed.body {
             let key = match &e {
                 Entry::Message(m) => (false, m.id.name),
                 Entry::Term(t) => (true, t.id.name),
                 Entry::Junk { .. } => {
-                    report(file, "*");
+                    report(file, "*", 0..0, Invalid);
                     continue;
                 }
                 _ => continue,
             };
+            // The parser borrows verbatim identifiers from this source.
+            let at = key.1.as_ptr() as usize - src.as_ptr() as usize;
+            let range = at..at + key.1.len();
             if entries.contains_key(&key) {
                 if !file.is_empty() {
-                    report(file, key.1)
+                    report(file, key.1, range, Duplicate)
                 }
                 continue;
             }
-            entries.insert(key, (file, e));
+            entries.insert(key, (file, range, e));
         }
     }
     let names = entries.keys().copied().collect();
     let mut graph = BTreeMap::new();
-    for (&k, (_, e)) in &entries {
+    for (&k, (_, _, e)) in &entries {
         let p = match e {
             Entry::Message(m) if m.attributes.is_empty() => m.value.as_ref(),
             Entry::Term(t) if !theme && t.attributes.is_empty() => Some(&t.value),
             _ => None,
         };
-        let allowed = if k.0 {
-            &[][..]
+        // For plugins validate the effective (including referenced) parameters
+        // below, not just variables directly present in this pattern.
+        let allowed = if plugin {
+            None
+        } else if k.0 {
+            Some(&[][..])
         } else {
-            SCHEMA.get(k.1).map(Vec::as_slice).unwrap_or_default()
+            Some(
+                schema
+                    .and_then(|s| s.get(k.1))
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+            )
         };
         if let Some(p) = p
             && valid(p, theme, allowed, &names)
@@ -509,27 +600,50 @@ fn filter_files<'a>(
     let mut memo = BTreeMap::new();
     let mut ast = Resource { body: vec![] };
     let mut origins = Origins::new();
-    for (k, (file, e)) in entries {
+    let mut parameters_by_id = Schema::new();
+    for (k, (file, range, e)) in entries {
         if !graph.contains_key(&k) || estimate(k, &graph, &mut memo, 0).is_none() {
-            report(file, k.1);
+            report(file, k.1, range, Invalid);
             continue;
         }
-        if !file.is_empty() && !k.0 {
+        if plugin {
+            let mut args = Vec::new();
+            parameters(k, &graph, &mut args);
+            args.sort_unstable();
+            args.dedup();
+            if k.0 {
+                if !args.is_empty() {
+                    report(file, k.1, range, Invalid);
+                    continue;
+                }
+            } else {
+                if let Some(schema) = schema {
+                    let Some(allowed) = schema.get(k.1) else {
+                        report(file, k.1, range, Unknown);
+                        continue;
+                    };
+                    if args.iter().any(|arg| !allowed.contains(arg)) {
+                        report(file, k.1, range, Arguments);
+                        continue;
+                    }
+                }
+                parameters_by_id.insert(k.1, args);
+            }
+        } else if !file.is_empty() && !k.0 {
             origins.insert(k.1.into(), file.into());
         }
         ast.body.push(e);
     }
     let resource = FluentResource::try_new(fluent_syntax::serializer::serialize(&ast))
         .unwrap_or_else(|(r, _)| {
-            report("", "*");
+            report("", "*", 0..0, Invalid);
             r
         });
-    (resource, origins)
+    (resource, origins, parameters_by_id)
 }
-type Schema = BTreeMap<&'static str, Vec<&'static str>>;
-static SCHEMA: std::sync::LazyLock<Schema> =
+static SCHEMA: std::sync::LazyLock<Schema<'static>> =
     std::sync::LazyLock::new(|| schema(include_str!("en.ftl")));
-pub(super) fn schema(text: &'static str) -> Schema {
+pub(super) fn schema(text: &'static str) -> Schema<'static> {
     fn collect(p: &Pattern<&'static str>, args: &mut Vec<&'static str>) {
         for element in &p.elements {
             if let PatternElement::Placeable { expression } = element {

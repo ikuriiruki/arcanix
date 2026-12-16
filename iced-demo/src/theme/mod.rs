@@ -534,6 +534,8 @@ mod files;
 pub use files::*;
 mod library;
 pub use library::*;
+mod plugin;
+pub(crate) use plugin::builtin_plugin_values;
 impl ArcanixTheme {
     pub fn light(&self) -> bool {
         self.tokens.values["mode"] == "light"

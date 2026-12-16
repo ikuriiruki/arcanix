@@ -1,0 +1,10 @@
+<component format="1" name="account-row" props="account:object">
+  <detail expr-tile="props.account.logo"
+          expr-title="props.account.name"
+          expr-secondary="props.account.plan | default('')"
+          expr-reset="props.account.reset"
+          expr-amount="props.account.remaining"
+          expr-level="props.account.level"
+          expr-selected="local.selected == props.account.id"
+          on-click="local.selected = props.account.id; action('load-details', props.account.id)"/>
+</component>

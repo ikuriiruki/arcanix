@@ -1,0 +1,3 @@
+<window format="1" kind="popup">
+  <text for="data in data.accounts" key="data.id" expr-text="data.name"/>
+</window>

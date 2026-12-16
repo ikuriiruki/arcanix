@@ -1,0 +1,7 @@
+id = "newer-minor"
+publisher = "arcanix"
+version = "0.1.0"
+
+[ui]
+format = "1.9"
+popup = "ui/popup.xml"

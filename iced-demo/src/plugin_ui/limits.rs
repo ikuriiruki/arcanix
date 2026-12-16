@@ -1,0 +1,23 @@
+//! Package, parsing and per-render ceilings. Sizes are bytes unless noted.
+pub const PACKAGE_LIMIT: u64 = 8 << 20;
+pub const DIRECTORY_ENTRIES: usize = 1_024;
+pub const LANGUAGE_TAGS: usize = 64;
+pub const UI_FILE: u64 = 256 << 10;
+pub const UI_FILES: usize = 64;
+pub const UI_TOTAL: usize = 2 << 20;
+pub const XML_NODES: usize = 20_000;
+pub const XML_DEPTH: usize = 32;
+pub const ATTRIBUTES: usize = 64;
+pub const ATTRIBUTE_BYTES: usize = 4 << 10;
+pub const EXPR_BYTES: usize = 1 << 10;
+pub const AST_DEPTH: usize = 32;
+pub const DATA_DEPTH: usize = 16;
+pub const DATA_ARRAY: usize = 1_000;
+pub const DATA_STRING: usize = 4 << 10;
+pub const DATA_KEYS: usize = 20_000;
+pub const DATA_TOTAL: usize = 512 << 10;
+pub const RENDER_BUDGET: u64 = 200_000;
+pub const EXPANDED_NODES: usize = 5_000;
+pub const EXPANDED_DEPTH: usize = 64;
+pub const OUTPUT_TEXT: usize = 256 << 10;
+pub const IMAGE_PIXELS: u64 = 8_000_000;

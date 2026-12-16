@@ -1,0 +1,3 @@
+<window format="1" kind="popup">
+  <button variant="primary" text-id="fixture-title" @click="action('try')"/>
+</window>

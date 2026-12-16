@@ -22,6 +22,27 @@ struct State {
     press: Option<Tween>,
     blend: Option<(button::Style, button::Style, Tween)>,
 }
+/// Cancel an input sequence without synthesising any activation or losing
+/// the model's keyboard focus. Gallery widgets keep their existing behaviour
+/// unless a host explicitly runs this operation on the plugin subtree.
+pub(crate) fn cancel_pointer() -> impl Operation {
+    struct CancelPointer;
+    impl Operation for CancelPointer {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            visit(self)
+        }
+        fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+            if let Some(state) = state.downcast_mut::<State>()
+                && state.pressed
+            {
+                state.pressed = false;
+                state.press = None;
+                state.blend = None;
+            }
+        }
+    }
+    CancelPointer
+}
 impl Focusable for State {
     fn is_focused(&self) -> bool {
         self.focused
@@ -58,6 +79,7 @@ struct Control<'a, M> {
     child: El<'a, M>,
     class: ButtonClass,
     kind: Kind,
+    focus_on_press: bool,
     send: Option<Box<dyn Fn(f32) -> M + 'a>>,
     theme: ArcanixTheme,
 }
@@ -67,6 +89,7 @@ fn control<'a, M: 'a>(
     child: El<'a, M>,
     class: ButtonClass,
     kind: Kind,
+    focus_on_press: bool,
     send: Option<Box<dyn Fn(f32) -> M + 'a>>,
 ) -> El<'a, M> {
     Element::new(Control {
@@ -74,6 +97,7 @@ fn control<'a, M: 'a>(
         child,
         class,
         kind,
+        focus_on_press,
         send,
         theme: t.clone(),
     })
@@ -85,6 +109,28 @@ pub fn press<'a, M: Clone + 'a>(
     class: ButtonClass,
     msg: Option<M>,
 ) -> El<'a, M> {
+    press_impl(t, id, content, class, msg, true)
+}
+
+/// Host chrome commands do not steal an independent content focus on
+/// mouse-down, even if the click is subsequently cancelled.
+pub fn chrome_press<'a, M: Clone + 'a>(
+    t: &ArcanixTheme,
+    id: impl Into<String>,
+    content: impl Into<El<'a, M>>,
+    msg: M,
+) -> El<'a, M> {
+    press_impl(t, id, content, ButtonClass::Ghost, Some(msg), false)
+}
+
+fn press_impl<'a, M: Clone + 'a>(
+    t: &ArcanixTheme,
+    id: impl Into<String>,
+    content: impl Into<El<'a, M>>,
+    class: ButtonClass,
+    msg: Option<M>,
+    focus_on_press: bool,
+) -> El<'a, M> {
     let child = if matches!(class, ButtonClass::Swatch(..)) {
         container(content)
             .center_x(t.n("controls.swatch"))
@@ -94,12 +140,35 @@ pub fn press<'a, M: Clone + 'a>(
             .padding([8, 14])
             .center_y(t.n("size.button"))
     };
+    press_child(t, id, child.into(), class, msg, focus_on_press)
+}
+/// The same press behaviour with room for a 24 px tile and wrapping reset time.
+/// A fixed-height button would squeeze the tile and clip the second line.
+pub fn detail_press<'a, M: Clone + 'a>(
+    t: &ArcanixTheme,
+    id: impl Into<String>,
+    content: impl Into<El<'a, M>>,
+    selected: bool,
+    msg: Option<M>,
+) -> El<'a, M> {
+    let child = container(content).padding([7, 6]);
+    press_child(t, id, child.into(), ButtonClass::Row(selected), msg, true)
+}
+fn press_child<'a, M: Clone + 'a>(
+    t: &ArcanixTheme,
+    id: impl Into<String>,
+    child: El<'a, M>,
+    class: ButtonClass,
+    msg: Option<M>,
+    focus_on_press: bool,
+) -> El<'a, M> {
     control(
         t,
         id,
-        child.into(),
+        child,
         class,
         Kind::Press,
+        focus_on_press,
         msg.map(|m| Box::new(move |_| m.clone()) as Box<dyn Fn(f32) -> M>),
     )
 }
@@ -118,6 +187,7 @@ pub fn slider<'a, M: 'a>(
         Space::new().width(Length::Fill).height(24).into(),
         ButtonClass::Ghost,
         Kind::Slide(lo, hi, value, step),
+        true,
         Some(Box::new(f)),
     )
 }
@@ -131,6 +201,7 @@ pub fn toggle<'a, M: Clone + 'a>(t: &ArcanixTheme, id: &str, on: bool, msg: M) -
             .into(),
         ButtonClass::Ghost,
         Kind::Toggle(on),
+        true,
         Some(Box::new(move |_| msg.clone())),
     )
 }
@@ -154,6 +225,7 @@ pub fn checkbox<'a, M: Clone + 'static>(
         child.into(),
         ButtonClass::Ghost,
         Kind::Check(on),
+        true,
         Some(Box::new(move |_| msg.clone())),
     )
 }
@@ -165,15 +237,38 @@ pub fn option_rows<'a, M: 'a>(
     selected: usize,
     f: impl Fn(usize) -> M + 'a,
 ) -> El<'a, M> {
+    option_rows_impl(t, id, labels, selected, f, true)
+}
+
+/// Host-owned options that leave content keyboard focus intact on a
+/// pointer press, like chrome_press.
+pub fn chrome_options<'a, M: 'a>(
+    t: &ArcanixTheme,
+    id: impl Into<String>,
+    labels: Vec<String>,
+    selected: usize,
+    f: impl Fn(usize) -> M + 'a,
+) -> El<'a, M> {
+    option_rows_impl(t, id.into(), labels, selected, f, false)
+}
+
+fn option_rows_impl<'a, M: 'a>(
+    t: &ArcanixTheme,
+    id: String,
+    labels: Vec<String>,
+    selected: usize,
+    f: impl Fn(usize) -> M + 'a,
+    focus_on_press: bool,
+) -> El<'a, M> {
     if labels.len() <= OPTIONS_PER_ROW {
-        return segments(t, id, labels, selected, f);
+        return segments_impl(t, id, labels, selected, f, focus_on_press);
     }
     let f = std::rc::Rc::new(f);
     let mut rows = iced::widget::Column::new().spacing(4);
     for (index, chunk) in labels.chunks(OPTIONS_PER_ROW).enumerate() {
         let start = index * OPTIONS_PER_ROW;
         let f = f.clone();
-        rows = rows.push(segments(
+        rows = rows.push(segments_impl(
             t,
             format!("{id}-{index}"),
             chunk.to_vec(),
@@ -182,6 +277,7 @@ pub fn option_rows<'a, M: 'a>(
                 .unwrap_or(chunk.len())
                 .min(chunk.len()),
             move |n| f(start + n),
+            focus_on_press,
         ));
     }
     rows.into()
@@ -192,6 +288,17 @@ pub fn segments<'a, M: 'a>(
     labels: Vec<String>,
     selected: usize,
     f: impl Fn(usize) -> M + 'a,
+) -> El<'a, M> {
+    segments_impl(t, id, labels, selected, f, true)
+}
+
+fn segments_impl<'a, M: 'a>(
+    t: &ArcanixTheme,
+    id: impl Into<String>,
+    labels: Vec<String>,
+    selected: usize,
+    f: impl Fn(usize) -> M + 'a,
+    focus_on_press: bool,
 ) -> El<'a, M> {
     let count = labels.len();
     let mut r = row![];
@@ -208,6 +315,7 @@ pub fn segments<'a, M: 'a>(
         r.width(Length::Fill).into(),
         ButtonClass::Ghost,
         Kind::Segments(count, selected),
+        focus_on_press,
         Some(Box::new(move |x| f(x as usize))),
     )
 }
@@ -222,6 +330,7 @@ pub fn menu<'a, M: 'a>(
         canvas,
         ButtonClass::Ghost,
         Kind::Menu,
+        true,
         Some(Box::new(f)),
     )
 }
@@ -287,8 +396,10 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for Control<'_, M> {
         self.child.as_widget_mut().layout(&mut t.children[0], r, l)
     }
     fn operate(&mut self, t: &mut Tree, l: Layout<'_>, _: &Renderer, op: &mut dyn Operation) {
+        let state = t.state.downcast_mut::<State>();
+        op.custom(Some(&self.id), l.bounds(), state);
         if self.send.is_some() {
-            op.focusable(Some(&self.id), l.bounds(), t.state.downcast_mut::<State>())
+            op.focusable(Some(&self.id), l.bounds(), state)
         }
     }
     fn update(
@@ -316,7 +427,7 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for Control<'_, M> {
             s.hover = inside;
             match e {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                    s.focused = inside;
+                    s.focused = inside && self.focus_on_press;
                     s.visible = false;
                     s.pressed = inside;
                     if inside {
@@ -338,6 +449,11 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for Control<'_, M> {
                     s.pressed = false
                 }
                 Event::Window(iced::window::Event::Unfocused) => s.pressed = false,
+                Event::Mouse(mouse::Event::CursorLeft) if !self.focus_on_press => s.pressed = false,
+                Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key: Key::Named(Named::Escape | Named::Tab),
+                    ..
+                }) if !self.focus_on_press => s.pressed = false,
                 Event::Keyboard(iced::keyboard::Event::KeyPressed {
                     key: Key::Named(key),
                     ..
@@ -692,9 +808,18 @@ fn mix_from_transparent_keeps_hue() {
         Color::TRANSPARENT
     );
 }
-struct InheritedIcon(Icon, f32);
+enum Glyph {
+    Theme(Icon),
+    Asset(iced::widget::svg::Handle),
+}
+struct InheritedIcon(Glyph, f32);
 pub fn glyph<'a, M: 'a>(icon: Icon, size: f32) -> El<'a, M> {
-    Element::new(InheritedIcon(icon, size))
+    Element::new(InheritedIcon(Glyph::Theme(icon), size))
+}
+/// Bounded, already vetted package artwork keeps its own colours. The
+/// regular themed SVG catalog tints the whole image like a monochrome icon.
+pub(crate) fn asset_glyph<'a, M: 'a>(handle: iced::widget::svg::Handle, size: f32) -> El<'a, M> {
+    Element::new(InheritedIcon(Glyph::Asset(handle), size))
 }
 impl<M> Widget<M, ArcanixTheme, Renderer> for InheritedIcon {
     fn size(&self) -> Size<Length> {
@@ -714,14 +839,16 @@ impl<M> Widget<M, ArcanixTheme, Renderer> for InheritedIcon {
         vp: &Rectangle,
     ) {
         use iced::advanced::svg::{Renderer as _, Svg};
-        let c = style.text_color;
-        r.draw_svg(
-            Svg::new(t.handle(self.0))
-                .color(Color { a: 1., ..c })
-                .opacity(c.a),
-            l.bounds(),
-            *vp,
-        );
+        let svg = match &self.0 {
+            Glyph::Theme(icon) => {
+                let c = style.text_color;
+                Svg::new(t.handle(*icon))
+                    .color(Color { a: 1., ..c })
+                    .opacity(c.a)
+            }
+            Glyph::Asset(handle) => Svg::new(handle.clone()),
+        };
+        r.draw_svg(svg, l.bounds(), *vp);
     }
 }
 

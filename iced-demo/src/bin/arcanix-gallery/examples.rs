@@ -1,121 +1,25 @@
-use super::{controls::level, *};
+use super::*;
 impl Gallery {
     pub(super) fn examples<'a>(&'a self, t: &'a ArcanixTheme) -> El<'a> {
         let sub = |s: &str| {
             t.text("body", s.to_owned())
                 .class(Some(t.c("text.secondary")))
         };
-        let tile = |bg: &str, fg: &str, s: &'static str| {
-            container(t.text("strong", s).class(Some(t.c(fg))))
-                .center_x(24)
-                .center_y(24)
-                .class(Tile(t.c(bg)))
-        };
-        let mut c = iced::widget::column![
-            row![
-                container(Space::new())
-                    .width(20)
-                    .height(20)
-                    .class(Tile(t.c("accent"))),
-                t.text("title", "Arcanix"),
-                sub("·"),
-                sub(&self.tr("examples-header")),
-                Space::new().width(Fill),
-                sub(&self.i18n.ago(std::time::Duration::from_secs(240))),
-                t.icon(Icon::Refresh, 14., t.c("text.secondary"))
-            ]
-            .align_y(Center)
-            .spacing(8)
+        let header = row![
+            container(Space::new())
+                .width(20)
+                .height(20)
+                .class(Tile(t.c("accent"))),
+            t.text("title", "Arcanix"),
+            sub("·"),
+            sub(&self.tr("examples-header")),
+            Space::new().width(Fill),
+            sub(&self.i18n.ago(std::time::Duration::from_secs(240))),
+            t.icon(Icon::Refresh, 14., t.c("text.secondary"))
         ]
-        .spacing(6);
-        for (logo, name, plan, time, k, v) in [
-            (
-                tile("example.logo0.bg", "example.logo0.fg", "C"),
-                "Codex",
-                " · Plus",
-                self.i18n.duration(std::time::Duration::from_secs(45 * 60)),
-                "neutral",
-                0.,
-            ),
-            (
-                tile("example.logo1.bg", "example.logo1.fg", "✳"),
-                "Claude",
-                " · Pro",
-                self.i18n.duration(std::time::Duration::from_secs(335 * 60)),
-                "critical",
-                10.,
-            ),
-            (
-                tile("example.logo2.bg", "example.logo2.fg", "A"),
-                "Antigravity",
-                "",
-                self.i18n
-                    .duration(std::time::Duration::from_secs(1178 * 60)),
-                "ok",
-                98.,
-            ),
-            (
-                tile("example.logo3.bg", "example.logo3.fg", "⌘"),
-                "Copilot",
-                " · Free",
-                self.i18n
-                    .duration(std::time::Duration::from_secs(27840 * 60)),
-                "neutral",
-                100.,
-            ),
-        ] {
-            c = c.push(press(
-                t,
-                name,
-                row![
-                    logo,
-                    row![t.text("strong", name), sub(plan)].width(Fill),
-                    // Long times wrap onto two lines, as in the reference.
-                    t.text("body", time)
-                        .class(Some(t.c("text.secondary")))
-                        .wrapping(iced::widget::text::Wrapping::Word)
-                        .align_x(iced::alignment::Horizontal::Right)
-                        .width(TIME_WIDTH),
-                    container(
-                        progress_bar(0.0..=100., v)
-                            .class(level(k))
-                            .girth(t.n("size.bar"))
-                    )
-                    .width(56),
-                    container(t.text("strong", self.i18n.number("format-percent", v as f64, 0)))
-                        .align_right(40),
-                    t.icon(Icon::ChevronRight, 14., t.c("text.secondary"))
-                ]
-                .align_y(Center)
-                .spacing(8),
-                Row(v == 10.),
-                Some(Msg::Noop),
-            ))
-        }
-        let limit = |head: String, minutes: u64, k: &'static str, v: f32| {
-            iced::widget::column![
-                row![
-                    t.text("strong", head),
-                    sub("·"),
-                    sub(&self.i18n.t(
-                        "examples-reset",
-                        &[(
-                            "time",
-                            Arg::S(
-                                self.i18n
-                                    .until(std::time::Duration::from_secs(minutes * 60))
-                            )
-                        )]
-                    )),
-                    Space::new().width(Fill),
-                    t.text("strong", self.i18n.number("format-percent", v as f64, 0))
-                ],
-                progress_bar(0.0..=100., v)
-                    .class(level(k))
-                    .girth(t.n("size.bar"))
-            ]
-            .spacing(8)
-        };
+        .align_y(Center)
+        .spacing(8);
+        let panel = limits_panel::panel(t, &self.i18n, &self.limits).map(Msg::Limits);
         let labels = self.i18n.with_theme(&t.assets);
         let material = &t.field("material").options;
         let picked = material
@@ -123,32 +27,8 @@ impl Gallery {
             .position(|o| t.value("material") == &o.value)
             .unwrap_or(0);
         let dim = t.n("darkening");
-        c = c
-            .push(backdrop(
-                t,
-                "card",
-                container(
-                    iced::widget::column![
-                        row![
-                            t.text("title", "Claude"),
-                            Space::new().width(Fill),
-                            sub(&self.tr("examples-remaining"))
-                        ],
-                        limit(
-                            self.i18n.duration(std::time::Duration::from_secs(18000)),
-                            25,
-                            "ok",
-                            77.
-                        ),
-                        limit(self.tr("examples-week"), 335, "critical", 10.)
-                    ]
-                    .spacing(14),
-                )
-                .class(Card)
-                .padding(t.n("space.card"))
-                .into(),
-            ))
-            .push(Space::new().height(6))
+        let settings = iced::widget::column![]
+            .spacing(6)
             .push(sub(&self.tr("example-window-material")))
             .push(segments(
                 t,
@@ -197,7 +77,13 @@ impl Gallery {
         // violet washing in from the edges.
         // Nested so each layer takes the card's size; a stack inside the scrolling
         // page would size itself from a Fill layer and collapse.
-        let stage = container(container(c).class(Panel).padding(16).width(380)).padding(28);
+        let content = iced::widget::column![
+            container(header).padding([0, 16]).width(380),
+            panel,
+            container(settings).class(Panel).padding(16).width(380),
+        ]
+        .spacing(14);
+        let stage = container(content).padding(28);
         let stage = backdrop(t, "example", stage.into());
         iced::widget::column![
             stage,

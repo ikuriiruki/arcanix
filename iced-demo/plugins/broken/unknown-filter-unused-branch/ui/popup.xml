@@ -1,0 +1,3 @@
+<window format="1" kind="popup">
+  <text if="false" expr-text="data.name | upper"/>
+</window>

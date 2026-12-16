@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "fields": {
+      "items": {
+        "oneOf": [
+          {
+            "properties": {
+              "default": {
+                "type": "boolean"
+              },
+              "options": false,
+              "type": {
+                "const": "bool"
+              }
+            }
+          },
+          {
+            "properties": {
+              "default": {
+                "maximum": 9223372036854775807,
+                "minimum": -9223372036854775808,
+                "type": "integer"
+              },
+              "options": false,
+              "type": {
+                "const": "int"
+              }
+            }
+          },
+          {
+            "properties": {
+              "default": {
+                "type": "number"
+              },
+              "options": false,
+              "type": {
+                "const": "float"
+              }
+            }
+          },
+          {
+            "properties": {
+              "default": {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              "options": false,
+              "type": {
+                "const": "text"
+              }
+            }
+          },
+          {
+            "properties": {
+              "default": {
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "maxLength": 4096,
+                  "not": {
+                    "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]"
+                  },
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "type": {
+                "const": "enum"
+              }
+            },
+            "required": [
+              "options"
+            ]
+          },
+          {
+            "properties": {
+              "default": false,
+              "options": false,
+              "type": {
+                "const": "secret"
+              }
+            }
+          }
+        ],
+        "properties": {
+          "key": {
+            "not": {
+              "pattern": "^([Cc][Oo][Nn]|[Aa][Uu][Xx]|[Pp][Rr][Nn]|[Nn][Uu][Ll]|[Cc][Oo][Mm][0-9]|[Ll][Pp][Tt][0-9])$"
+            },
+            "pattern": "^[a-zA-Z0-9_-]{1,255}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "type"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "id": {
+      "not": {
+        "pattern": "^([Cc][Oo][Nn]|[Aa][Uu][Xx]|[Pp][Rr][Nn]|[Nn][Uu][Ll]|[Cc][Oo][Mm][0-9]|[Ll][Pp][Tt][0-9])$"
+      },
+      "pattern": "^[a-zA-Z0-9_-]{1,255}$",
+      "type": "string"
+    },
+    "publisher": {
+      "maxLength": 4096,
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]"
+      },
+      "pattern": "\\S",
+      "type": "string"
+    },
+    "ui": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": "1.0"
+        },
+        "popup": {
+          "pattern": "^ui/[a-zA-Z0-9_-]{1,255}\\.xml$",
+          "type": "string"
+        },
+        "refresh": {
+          "pattern": "^0*(([3-9][0-9]|[1-9][0-9]{2,})s|[1-9][0-9]*[mhd])$",
+          "type": "string"
+        },
+        "settings": {
+          "pattern": "^ui/[a-zA-Z0-9_-]{1,255}\\.xml$",
+          "type": "string"
+        },
+        "variants": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "windows": {
+          "additionalProperties": {
+            "pattern": "^ui/[a-zA-Z0-9_-]{1,255}\\.xml$",
+            "type": "string"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^([Cc][Oo][Nn]|[Aa][Uu][Xx]|[Pp][Rr][Nn]|[Nn][Uu][Ll]|[Cc][Oo][Mm][0-9]|[Ll][Pp][Tt][0-9])$"
+            },
+            "pattern": "^[a-zA-Z0-9_-]{1,255}$",
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "format"
+      ],
+      "type": "object"
+    },
+    "version": {
+      "maxLength": 4096,
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]"
+      },
+      "pattern": "\\S",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "publisher",
+    "version",
+    "ui"
+  ],
+  "type": "object"
+}

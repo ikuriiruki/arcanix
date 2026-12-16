@@ -22,7 +22,10 @@ mod appearance;
 mod controls;
 mod debug;
 mod examples;
+mod limits_panel;
 mod motion;
+#[cfg(test)]
+mod spike_keyed;
 use iced::{
     Center, Element,
     Length::{Fill, FillPortion},
@@ -84,6 +87,7 @@ enum Msg {
     Scale(f32),
     Resized(iced::Size),
     Menu(menu::Action),
+    Limits(limits_panel::Action),
     Noop,
 }
 struct Gallery {
@@ -111,6 +115,7 @@ struct Gallery {
     /// spend the curve's fast opening before frames flow, which reads as a jump.
     popup_next: Option<f32>,
     menu: menu::Wheel,
+    limits: limits_panel::State,
     /// One timestamp per update, shared by `view` and `subscription`, so the frame
     /// that renders a finished animation is also the one that stops the frame clock.
     clock: Instant,
@@ -175,6 +180,7 @@ impl Default for Gallery {
             popup: Tween::settled(0.),
             popup_next: None,
             menu: Default::default(),
+            limits: Default::default(),
             clock: Instant::now(),
             debug: Default::default(),
         }
@@ -419,6 +425,7 @@ impl Gallery {
                 self.warning = settings_store::save_language(&tag).err()
             }
             Msg::Edit(a) => return self.edit(a),
+            Msg::Limits(a) => self.limits.update(a),
             Msg::FontReady(id, ok) => self.editor.ready(id, ok),
             Msg::Open(id) => {
                 self.win = Some(id);

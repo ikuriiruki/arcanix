@@ -3,6 +3,7 @@ default-run = "orbit-settings"
 name = "orbit-settings"
 version = "0.1.0"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/ikuriiruki/arcanix"
 edition = "2024"
 
 [features]
@@ -32,7 +33,9 @@ raw-window-handle = "0.6"
 log = "0.4"
 iced = { version = "0.14", default-features = false, features = ["canvas","thread-pool","x11","wayland","advanced-shaping","advanced","svg","sysinfo","image-without-codecs"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+toml = "0.9"
+minijinja = { version = "=2.24.0", default-features = false, features = ["fuel", "unstable_machinery"] }
 tempfile = "3"
 
 [dev-dependencies]

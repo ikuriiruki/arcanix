@@ -2,7 +2,6 @@ use crate::theme::Diagnostic;
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use std::time::Duration;
 use unic_langid::LanguageIdentifier as Tag;
-#[cfg(test)]
 mod pseudo;
 pub enum Arg {
     N(f64),
@@ -10,6 +9,7 @@ pub enum Arg {
 }
 mod packs;
 pub use packs::PackSet;
+pub(crate) use packs::{FilterIssue, filter_plugin};
 pub fn chain_for(selected: &str, os: &[String], available: &[Tag]) -> Vec<Tag> {
     let mut chain = vec![];
     for raw in std::iter::once(selected).chain(os.iter().map(String::as_str)) {
@@ -51,15 +51,39 @@ impl Localiser {
     pub fn new(selected: &str, os: &[String], packs: &PackSet) -> Self {
         #[cfg(test)]
         if selected == "en-XA" {
-            let mut l = packs.build("en", os);
-            l.langs[0].0 = selected.parse().unwrap();
-            return l;
+            return Self::pseudo(packs);
         }
         packs.build(selected, os)
+    }
+
+    /// Opt-in developer locale. Normal OS and user language lookup must
+    /// never turn on pseudo-localisation implicitly.
+    pub fn pseudo(packs: &PackSet) -> Self {
+        let mut l = packs.build("en", &[]);
+        l.langs[0].0 = "en-XA".parse().unwrap();
+        l
     }
     pub fn tag(&self) -> &Tag {
         &self.langs[0].0
     }
+    /// Includes installed parents, in exactly the same order as app lookup.
+    pub fn chain(&self) -> Vec<Tag> {
+        let mut chain: Vec<_> = self.langs.iter().map(|(tag, _)| tag.clone()).collect();
+        // en-XA uses the English bundle and changes its display tag.
+        let en = "en".parse::<Tag>().unwrap();
+        if !chain.contains(&en) {
+            chain.push(en);
+        }
+        chain
+    }
+
+    pub(crate) fn plugin_text(&self, text: String) -> String {
+        if self.tag().to_string() == "en-XA" {
+            return pseudo::pseudo(&text);
+        }
+        text
+    }
+
     pub fn runtime_warnings(&self) -> Vec<Diagnostic> {
         self.runtime.borrow().values().cloned().collect()
     }
@@ -102,7 +126,6 @@ impl Localiser {
                 let mut errors = vec![];
                 let s = b.format_pattern(b.get_message(id)?.value()?, Some(&a), &mut errors);
                 if errors.is_empty() && s.len() <= 4096 {
-                    #[cfg(test)]
                     if _tag.to_string() == "en-XA" {
                         return Some(pseudo::pseudo(&s));
                     }
