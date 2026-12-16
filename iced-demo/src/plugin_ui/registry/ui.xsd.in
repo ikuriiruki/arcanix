@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:sch="http://purl.oclc.org/dsdl/schematron">
+  <xs:annotation>
+    <xs:documentation>Generated from the Arcanix UI registry. XSD 1.0 checks vocabulary, types and structure. Embedded ISO Schematron checks alternatives and siblings. The package checker resolves component signatures, JSON values, expressions and resources.</xs:documentation>
+    <xs:appinfo>
+        <sch:pattern id="roots">
+          <sch:rule context="/*">
+            <sch:assert test="self::window or self::component">Expected window or component.</sch:assert>
+            <sch:assert test="boolean(@local) = boolean(@local-types)">Declare local and local-types together.</sch:assert>
+          </sch:rule>
+        </sch:pattern>
+        <sch:pattern id="structure">
+          <sch:rule context="*/*">
+            <sch:assert test="not(self::window or self::component)">A file root cannot be nested.</sch:assert>
+            <sch:assert test="count(@if|@else-if|@else|@for) &lt;= 1">Use one structural directive.</sch:assert>
+            <sch:assert test="not(@if[not(normalize-space())] | @else-if[not(normalize-space())] | @for[not(normalize-space())])">Branch and repeat expressions cannot be empty.</sch:assert>
+            <sch:assert test="boolean(@for) = boolean(@key) and (not(@key) or normalize-space(@key))">A repeat needs a nonempty key.</sch:assert>
+            <sch:assert test="not(@else-if or @else) or preceding-sibling::*[1][@if or @else-if]">Branches must be adjacent.</sch:assert>
+            <sch:assert test="not(@else) or @else='true'">Only else="true" is supported.</sch:assert>
+          </sch:rule>
+        </sch:pattern>
+        <sch:pattern id="properties">
+          <!-- property rules -->
+        </sch:pattern>
+    </xs:appinfo>
+  </xs:annotation>
+  <xs:simpleType name="nonempty">
+    <xs:restriction base="xs:string"><xs:pattern value=".*\S.*"/></xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="boolean">
+    <xs:restriction base="xs:string"><xs:enumeration value="true"/><xs:enumeration value="false"/></xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="finite">
+    <xs:restriction base="xs:double"><xs:minExclusive value="-INF"/><xs:maxExclusive value="INF"/></xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="percent">
+    <xs:restriction base="finite"><xs:minInclusive value="0"/><xs:maxInclusive value="100"/></xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="positive">
+    <xs:restriction base="finite"><xs:minExclusive value="0"/></xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="fluentId">
+    <xs:restriction base="xs:string"><xs:pattern value="[a-zA-Z][a-zA-Z_0-9\-]*"/></xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="segment">
+    <xs:restriction base="xs:string"><xs:pattern value="[a-zA-Z_0-9\-]{1,255}"/></xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="utc">
+    <xs:restriction base="xs:dateTime"><xs:pattern value="[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9](\.[0-9]{1,9})?(Z|\+00:00)"/></xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="binding">
+    <xs:restriction base="xs:string"><xs:pattern value="local\.[a-zA-Z_][a-zA-Z_0-9]*"/></xs:restriction>
+  </xs:simpleType>
+  <!-- declarations -->
+</xs:schema>

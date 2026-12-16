@@ -4,15 +4,19 @@ mod images;
 pub mod limits;
 mod manifest;
 mod package;
+pub mod registry;
 mod settings;
 #[cfg(test)]
 mod tests;
+pub mod xml;
 
 pub use fixtures::*;
 pub use images::*;
 pub use manifest::*;
 pub use package::*;
+pub use registry::*;
 pub use settings::Settings;
+pub use xml::*;
 
 use crate::theme::{DiagKind, Diagnostic};
 use std::ops::Range;

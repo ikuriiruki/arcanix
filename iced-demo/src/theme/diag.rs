@@ -108,6 +108,8 @@ pub enum DiagKind {
     UiLimit,
     UiAsset,
     UiEnglishRequired,
+    UiXml,
+    UiXmlDtd,
 }
 impl DiagKind {
     pub fn id(self) -> &'static str {
@@ -214,6 +216,8 @@ impl DiagKind {
             Self::UiLimit => "error-ui-limit",
             Self::UiAsset => "error-ui-asset",
             Self::UiEnglishRequired => "error-ui-english-required",
+            Self::UiXml => "error-ui-xml",
+            Self::UiXmlDtd => "error-ui-xml-dtd",
         }
     }
 }

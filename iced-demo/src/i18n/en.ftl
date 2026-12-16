@@ -344,3 +344,5 @@ error-ui-clock = Expected a complete UTC date and time
 error-ui-limit = Plugin UI resource limit exceeded
 error-ui-asset = Missing, ambiguous or invalid plugin image
 error-ui-english-required = English plugin strings are required
+error-ui-xml = Invalid or unsupported XML in the plugin interface
+error-ui-xml-dtd = Document type declarations are not allowed in plugin XML

@@ -590,3 +590,6 @@ fn junction_directories_rejected() {
         assert_eq!(kind(d.path()), DiagKind::FileLink);
     }
 }
+
+#[cfg(test)]
+mod xml_registry;
