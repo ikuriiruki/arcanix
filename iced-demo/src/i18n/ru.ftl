@@ -400,3 +400,7 @@ error-ui-fluent-args = Аргументы сообщения не соответ
 error-ui-fluent = Недопустимый или небезопасный перевод плагина
 error-ui-fluent-duplicate = Повторяющийся идентификатор перевода
 error-ui-data-path = Путь к данным не объявлен в схеме
+
+check-cli-usage = Использование: arcanix-check <каталог> [--json] [--lang en|ru] | arcanix-check --emit-schema <каталог-схем>
+check-cli-suggestion = возможно, вы имели в виду { $name }?
+check-cli-output-failed = Не удалось записать результат проверки

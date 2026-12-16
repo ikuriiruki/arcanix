@@ -293,13 +293,9 @@ fn reference_markup_is_covered() {
 #[test]
 fn xsd_and_llms_up_to_date() {
     let dir = Path::new("plugins/schema");
-    let update = std::env::var("UPDATE_SCHEMA").as_deref() == Ok("1");
     let files = schema_files();
     assert_eq!(files.len(), 5);
     for (name, contents) in files {
-        if update {
-            write(dir, name, &contents);
-        }
         assert_eq!(
             contents,
             fs::read_to_string(dir.join(name))

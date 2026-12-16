@@ -1,6 +1,6 @@
 //! Expand a compiled template to a worker-owned tree. No widgets, handles,
 //! localisation or actions here. A failed render discards the entire tree.
-use super::{Settings, settings::BytesLeft, *};
+use super::{Settings, expr::Evaluated, settings::BytesLeft, *};
 use crate::theme::DiagKind::{self, *};
 use serde_json::{Map, Value};
 use std::{
@@ -260,6 +260,14 @@ struct Renderer<'a> {
 }
 
 pub fn render(pkg: &Package, window: &str, scope: &Scope<'_>) -> View {
+    render_snapshot(pkg, window, scope, false)
+}
+
+pub(super) fn render_fixture(pkg: &Package, window: &str, scope: &Scope<'_>) -> View {
+    render_snapshot(pkg, window, scope, true)
+}
+
+fn render_snapshot(pkg: &Package, window: &str, scope: &Scope<'_>, fixture: bool) -> View {
     let Some(t) = pkg.windows.get(window) else {
         return View::Error(Report::new(UiRoot, manifest::MANIFEST_FILE));
     };
@@ -277,12 +285,15 @@ pub fn render(pkg: &Package, window: &str, scope: &Scope<'_>) -> View {
     };
     // EvalContext validates the snapshot once here, not once per expression.
     let mut budget = RenderBudget::default();
-    let base = match EvalContext::roots(data, scope.local, scope.settings, scope.theme, |n| {
+    let mut base = match EvalContext::roots(data, scope.local, scope.settings, scope.theme, |n| {
         budget.charge(1 + n.div_ceil(32) as u64)
     }) {
         Ok(base) => base,
         Err(e) => return View::Error(site.report(e.kind)),
     };
+    if fixture {
+        base.observe_fixture();
+    }
     let renderer = Renderer {
         pkg,
         local: scope.local,
@@ -389,10 +400,20 @@ impl<'a> Renderer<'a> {
     }
 
     fn eval(&mut self, f: &Frame<'_>, id: ExprId) -> Result<Value> {
+        self.eval_value(f, id).map(|result| result.json)
+    }
+
+    fn eval_value(&mut self, f: &Frame<'_>, id: ExprId) -> Result<Evaluated> {
         self.pkg
             .exprs
-            .eval(id, &f.ctx, &mut self.receipt.budget)
-            .map_err(|e| f.error(&self.pkg.expr_sites[&id], e.kind))
+            .eval_value(id, &f.ctx, &mut self.receipt.budget)
+            .map_err(|e| {
+                let mut report = f.error(&self.pkg.expr_sites[&id], e.kind);
+                if e.fixture_missing {
+                    report.severity = Severity::Observation;
+                }
+                report
+            })
     }
 
     fn retain(&mut self, f: &Frame<'_>, site: &SourceSite, n: usize) -> Result<()> {
@@ -526,9 +547,13 @@ impl<'a> Renderer<'a> {
         else {
             unreachable!()
         };
-        let Value::Array(values) = self.eval(f, *list)? else {
+        let Evaluated { json, vm } = self.eval_value(f, *list)?;
+        let Value::Array(values) = json else {
             return Err(f.error(&self.pkg.expr_sites[list], UiForSyntax));
         };
+        let rows = vm
+            .try_iter()
+            .map_err(|_| f.error(&self.pkg.expr_sites[list], UiForSyntax))?;
         let site = &self.pkg.expr_sites[key];
         if let Some(name) = selection {
             self.retain(f, site, name.len())?;
@@ -540,14 +565,20 @@ impl<'a> Renderer<'a> {
             selection: selection.clone(),
             keys: vec![],
         });
-        for value in values {
+        for (json, vm) in values.into_iter().zip(rows) {
             self.receipt
                 .budget
                 .charge(1)
                 .map_err(|e| f.error(&t.site, e.kind))?;
-            self.retain_value(f, &t.site, &value)?;
-            let child = self.overlay(f, &t.site, var, value, None)?;
-            let Value::String(key) = self.eval(&child, *key)? else {
+            self.retain_value(f, &t.site, &json)?;
+            let child = self.overlay(f, &t.site, var, Evaluated { json, vm }, None)?;
+            // A missing value used as a key is an identity violation, even
+            // when the missing field comes from a fixture.
+            let key_value = self.eval(&child, *key).map_err(|mut report| {
+                report.severity = Severity::Error;
+                report
+            })?;
+            let Value::String(key) = key_value else {
                 return Err(f.error(site, UiKey));
             };
             if key.is_empty() || out.seen.contains(&key) {
@@ -575,27 +606,32 @@ impl<'a> Renderer<'a> {
         args: &[(String, ExprId)],
     ) -> Result<Frame<'a>> {
         let mut props = Map::new();
+        let mut vm_props = Vec::with_capacity(args.len());
         for (key, id) in args {
             let site = &self.pkg.expr_sites[id];
-            let value = self.eval(f, *id)?;
+            let Evaluated { json, vm } = self.eval_value(f, *id)?;
             if !template
                 .props
                 .iter()
-                .any(|(k, ty)| k == key && ty.accepts(&value))
+                .any(|(k, ty)| k == key && ty.accepts(&json))
             {
                 return Err(f.error(site, UiPropType));
             }
             // Bound the aggregate before inserting each value, not just
             // after materialising a potentially large component argument map.
             self.retain(f, site, key.len())?;
-            self.retain_value(f, site, &value)?;
-            props.insert(key.clone(), value);
+            self.retain_value(f, site, &json)?;
+            props.insert(key.clone(), json);
+            vm_props.push((key.as_str(), vm));
         }
         self.overlay(
             f,
             &t.site,
             stringify!(props),
-            Value::Object(props),
+            Evaluated {
+                json: Value::Object(props),
+                vm: vm_props.into_iter().collect(),
+            },
             Some(name),
         )
     }
@@ -607,10 +643,10 @@ impl<'a> Renderer<'a> {
         f: &Frame<'a>,
         site: &SourceSite,
         name: &str,
-        value: Value,
+        Evaluated { json, vm }: Evaluated,
         component: Option<&str>,
     ) -> Result<Frame<'a>> {
-        let size = bytes(&value)
+        let size = bytes(&json)
             .and_then(|n| n.checked_add(name.len()))
             .ok_or_else(|| f.error(site, UiBudget))?;
         self.retain(f, site, name.len())?;
@@ -645,11 +681,12 @@ impl<'a> Renderer<'a> {
         let mut ctx = base
             .fork(&mut self.receipt.budget)
             .map_err(|e| f.error(site, e.kind))?;
-        ctx.bind(name, &value).map_err(|e| f.error(site, e.kind))?;
+        ctx.bind_evaluated(name, &json, vm)
+            .map_err(|e| f.error(site, e.kind))?;
         let captures = Captures(Some(Arc::new(Capture {
             parent,
             name: name.into(),
-            value,
+            value: json,
             bytes: size,
         })));
         Ok(Frame {

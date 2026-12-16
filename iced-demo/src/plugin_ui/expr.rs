@@ -61,6 +61,7 @@ pub struct ExprError {
     pub code: &'static str,
     pub offset: Option<usize>,
     pub suggestion: Option<String>,
+    pub(super) fixture_missing: bool,
 }
 
 impl ExprError {
@@ -70,6 +71,7 @@ impl ExprError {
             code: kind.id().trim_start_matches("error-"), // i18n-ignore: diagnostic id prefix
             offset: None,
             suggestion: None,
+            fixture_missing: false,
         }
     }
 
@@ -82,13 +84,16 @@ impl ExprError {
 impl From<minijinja::Error> for ExprError {
     fn from(error: minijinja::Error) -> Self {
         // Do not leak excerpts, argument values or VM exception messages.
-        Self::new(match error.kind() {
+        let mut result = Self::new(match error.kind() {
             ErrorKind::OutOfFuel => UiBudget,
             ErrorKind::UndefinedError => UiExprUndefined,
             ErrorKind::SyntaxError | ErrorKind::BadEscape => UiExprSyntax,
             ErrorKind::UnknownFilter => UiExprFilter,
             _ => UiExprValue,
-        })
+        });
+        result.fixture_missing = result.kind == UiExprUndefined
+            && std::error::Error::source(&error).is_some_and(|e| e.is::<vm::FixtureMissing>());
+        result
     }
 }
 
@@ -186,6 +191,7 @@ impl RenderBudget {
 pub struct EvalContext<'a> {
     roots: BTreeMap<String, VmValue>,
     settings: &'a Settings,
+    track_fixture: bool,
 }
 
 impl<'a> EvalContext<'a> {
@@ -216,7 +222,20 @@ impl<'a> EvalContext<'a> {
             charge(bytes)?;
             roots.insert(name.into(), VmValue::from_serialize(value));
         }
-        Ok(Self { roots, settings })
+        Ok(Self {
+            roots,
+            settings,
+            track_fixture: false,
+        })
+    }
+
+    pub(super) fn observe_fixture(&mut self) {
+        self.track_fixture = true;
+        for name in [stringify!(data), stringify!(theme)] {
+            if let Some(value) = self.roots.get_mut(name) {
+                *value = vm::fixture_container(std::mem::take(value));
+            }
+        }
     }
 
     /// Only binding names are copied; VM containers and the settings
@@ -230,14 +249,36 @@ impl<'a> EvalContext<'a> {
 
     /// Check once at the conversion boundary, never per expression or path.
     pub fn bind(&mut self, name: &str, value: &Value) -> Result<(), ExprError> {
-        if name == stringify!(settings) {
-            return Err(ExprError::new(UiSecret));
-        }
-        super::check_data(value).map_err(|e| ExprError::new(e.diag.kind))?;
+        Self::check_binding(name, value)?;
         self.roots
             .insert(name.into(), VmValue::from_serialize(value));
         Ok(())
     }
+
+    pub(super) fn bind_evaluated(
+        &mut self,
+        name: &str,
+        value: &Value,
+        vm: VmValue,
+    ) -> Result<(), ExprError> {
+        Self::check_binding(name, value)?;
+        self.roots.insert(name.into(), vm);
+        Ok(())
+    }
+
+    fn check_binding(name: &str, value: &Value) -> Result<(), ExprError> {
+        if name == stringify!(settings) {
+            return Err(ExprError::new(UiSecret));
+        }
+        super::check_data(value).map_err(|e| ExprError::new(e.diag.kind))
+    }
+}
+
+/// The renderer binds the checked VM value to preserve provenance across
+/// loop and component scopes; consumers outside the VM receive only JSON.
+pub(super) struct Evaluated {
+    pub json: Value,
+    pub vm: VmValue,
 }
 
 /// Small, conservative facts about the validated AST. Keep them alongside
@@ -346,6 +387,15 @@ impl Exprs {
         ctx: &EvalContext<'_>,
         budget: &mut RenderBudget,
     ) -> Result<Value, ExprError> {
+        self.eval_value(id, ctx, budget).map(|result| result.json)
+    }
+
+    pub(super) fn eval_value(
+        &self,
+        id: ExprId,
+        ctx: &EvalContext<'_>,
+        budget: &mut RenderBudget,
+    ) -> Result<Evaluated, ExprError> {
         #[cfg(test)]
         self.evaluations.fetch_add(1, Ordering::Relaxed);
         let p = self

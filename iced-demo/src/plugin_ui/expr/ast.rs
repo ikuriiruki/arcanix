@@ -106,11 +106,12 @@ impl<'a> Builder<'a> {
                 _ => unreachable!(),
             };
             path.push(part);
-            write!(suffix, "[{key}]").unwrap(); // i18n-ignore: VM subscript
+            write!(suffix, ",{key})").unwrap(); // i18n-ignore: VM subscript arguments
         }
+        let prefix = "g(".repeat(path.len()); // i18n-ignore: VM subscript guard
         let Expr::Var(var) = base else {
             let inner = self.emit(base, depth)?;
-            return Ok(format!("({inner}){suffix}")); // i18n-ignore: VM path
+            return Ok(format!("{prefix}{inner}{suffix}")); // i18n-ignore: VM path
         };
         let root = var.id;
         self.root(base, root)?;
@@ -149,7 +150,7 @@ impl<'a> Builder<'a> {
                 ..self.start + node.span().end_offset as usize,
             presence: false,
         });
-        Ok(format!("r[{i}]{suffix}")) // i18n-ignore: VM root slot
+        Ok(format!("{prefix}r[{i}]{suffix}")) // i18n-ignore: VM root slot and path
     }
 
     pub fn emit(&mut self, node: &Expr<'_>, depth: usize) -> Result<String, ExprError> {
@@ -229,13 +230,13 @@ impl<'a> Builder<'a> {
                 let yes = self.emit(&e.true_expr, child)?;
                 let test = self.emit(&e.test_expr, child)?;
                 let no = self.emit(e.false_expr.as_ref().ok_or_else(invalid)?, child)?;
-                Ok(format!("({yes} if {test} else {no})")) // i18n-ignore: VM conditional
+                Ok(format!("({yes} if d({test}) else {no})")) // i18n-ignore: VM conditional
             }
             Expr::UnaryOp(e) => {
                 let v = self.emit(&e.expr, child)?;
                 Ok(match e.op {
-                    UnaryOpKind::Not => format!("(not {v})"), // i18n-ignore: VM logical operator
-                    UnaryOpKind::Neg => format!("n(-n({v}))"), // i18n-ignore: VM numeric guards
+                    UnaryOpKind::Not => format!("(not d({v}))"), // i18n-ignore: VM logical operator
+                    UnaryOpKind::Neg => format!("n(-n({v}))"),   // i18n-ignore: VM numeric guards
                 })
             }
             Expr::BinOp(e) => {
@@ -244,8 +245,8 @@ impl<'a> Builder<'a> {
                 // Guard *both* operands before MiniJinja can repeat/concatenate a
                 // sequence, and check the result even if the caller discards it.
                 let op = match e.op {
-                    Bin::ScAnd => return Ok(format!("({l} and {r})")), // i18n-ignore: VM logical operator
-                    Bin::ScOr => return Ok(format!("({l} or {r})")), // i18n-ignore: VM logical operator
+                    Bin::ScAnd => return Ok(format!("(d({l}) and {r})")), // i18n-ignore: VM logical operator
+                    Bin::ScOr => return Ok(format!("(d({l}) or {r})")), // i18n-ignore: VM logical operator
                     Bin::Add => "+",
                     Bin::Sub => "-",
                     Bin::Mul => "*",

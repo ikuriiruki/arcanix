@@ -4,7 +4,7 @@ use super::{EvalContext, Meter, Program, VmValue as V, limits::*};
 use crate::plugin_ui::settings::BytesLeft;
 use minijinja::{
     Environment, Error, ErrorKind, State,
-    value::{Object, ObjectRepr, ValueKind as Kind},
+    value::{Enumerator, Object, ObjectRepr, ValueKind as Kind},
 };
 use std::sync::Arc;
 
@@ -23,12 +23,105 @@ fn invalid() -> Error {
     ErrorKind::InvalidOperation.into()
 }
 
+/// A missing value from the actual fixture lookup, distinguished from
+/// ordinary undefined (e.g. a bad subscript into an authored literal).
+#[derive(Debug)]
+pub(super) struct FixtureMissing;
+
+impl Object for FixtureMissing {}
+
+impl std::fmt::Display for FixtureMissing {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(stringify!(FixtureMissing))
+    }
+}
+
+impl std::error::Error for FixtureMissing {}
+
+fn undefined(v: &V) -> bool {
+    v.is_undefined() || v.downcast_object_ref::<FixtureMissing>().is_some()
+}
+
 fn defined(v: &V) -> Result<()> {
-    if v.is_undefined() {
+    if v.downcast_object_ref::<FixtureMissing>().is_some() {
+        Err(Error::from(ErrorKind::UndefinedError).with_source(FixtureMissing))
+    } else if v.is_undefined() {
         Err(ErrorKind::UndefinedError.into())
     } else {
         Ok(())
     }
+}
+
+fn require(value: V) -> Result<V> {
+    defined(&value)?;
+    Ok(value)
+}
+
+/// Lazy provenance for fixture maps and arrays. Compound values keep their
+/// VM representation and only their accessed children get wrapped. No
+/// rewrite, cache or copy of the snapshot is needed.
+struct FixtureContainer(V);
+
+impl std::fmt::Debug for FixtureContainer {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct(stringify!(FixtureContainer))
+            .finish_non_exhaustive()
+    }
+}
+
+pub(super) fn fixture_container(v: V) -> V {
+    if matches!(v.kind(), Kind::Map | Kind::Seq) {
+        V::from_object(FixtureContainer(v))
+    } else {
+        v
+    }
+}
+
+impl Object for FixtureContainer {
+    fn repr(self: &Arc<Self>) -> ObjectRepr {
+        match self.0.kind() {
+            Kind::Map => ObjectRepr::Map,
+            _ => ObjectRepr::Seq,
+        }
+    }
+
+    fn get_value(self: &Arc<Self>, key: &V) -> Option<V> {
+        let v = self.0.get_item(key).ok()?;
+        (!v.is_undefined()).then(|| fixture_container(v))
+    }
+
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        if self.0.kind() == Kind::Seq {
+            Enumerator::Seq(self.0.len().unwrap_or_default())
+        } else {
+            self.0
+                .try_iter()
+                .map_or(Enumerator::Empty, |iter| Enumerator::Iter(Box::new(iter)))
+        }
+    }
+
+    fn enumerator_len(self: &Arc<Self>) -> Option<usize> {
+        self.0.len()
+    }
+}
+
+fn lookup(base: &V, key: &V) -> Result<V> {
+    defined(base)?;
+    let value = base.get_item(key)?;
+    if value.is_undefined()
+        && (base.downcast_object_ref::<FixtureContainer>().is_some()
+            || base
+                .downcast_object_ref::<Setting>()
+                .is_some_and(|s| s.fixture))
+    {
+        Ok(V::from_object(FixtureMissing))
+    } else {
+        Ok(value)
+    }
+}
+
+fn get(base: V, key: V) -> Result<V> {
+    lookup(&base, &key)
 }
 
 impl Object for Meter {
@@ -58,6 +151,7 @@ struct Setting {
     key: String,
     value: Option<V>,
     present: Option<bool>,
+    fixture: bool,
 }
 
 impl Object for Setting {
@@ -82,7 +176,7 @@ pub(super) fn run(
     p: &Program,
     ctx: &EvalContext<'_>,
     meter: &Arc<Meter>,
-) -> Result<serde_json::Value> {
+) -> Result<super::Evaluated> {
     let mut roots = Vec::with_capacity(p.refs.len());
     for r in &p.refs {
         let v = if r.root == stringify!(settings) {
@@ -100,6 +194,7 @@ pub(super) fn run(
                 key: key.into(),
                 value,
                 present,
+                fixture: ctx.track_fixture,
             })
         } else {
             ctx.roots.get(&r.root).cloned().unwrap_or(V::UNDEFINED)
@@ -114,6 +209,8 @@ pub(super) fn run(
         (stringify!(n), V::from_function(numeric)),
         (stringify!(i), V::from_function(index)),
         (stringify!(b), V::from_function(bounded)),
+        (stringify!(g), V::from_function(get)),
+        (stringify!(d), V::from_function(require)),
         (stringify!(member), V::from_function(member)),
         (stringify!(keep), V::from_function(keep)),
         (stringify!(recall), V::from_function(recall)),
@@ -123,7 +220,8 @@ pub(super) fn run(
     .collect();
     let result = p.expression.eval(vars)?;
     check(&result, meter)?;
-    serde_json::to_value(result).map_err(|_| invalid())
+    let json = serde_json::to_value(&result).map_err(|_| invalid())?;
+    Ok(super::Evaluated { json, vm: result })
 }
 
 pub(super) fn number(v: &V) -> Result<f64> {
@@ -307,7 +405,7 @@ fn round(x: V, args: &[V]) -> Result<V> {
 
 fn default(x: V, fallback: V) -> Result<V> {
     defined(&fallback)?;
-    Ok(if x.is_undefined() { fallback } else { x })
+    Ok(if undefined(&x) { fallback } else { x })
 }
 
 fn length(state: &State<'_, '_>, x: V) -> Result<usize> {
@@ -331,11 +429,12 @@ fn sort(state: &State<'_, '_>, list: V, key: V) -> Result<V> {
     meter.spend(n.checked_mul(log + 1).ok_or_else(invalid)?)?;
     let mut entries = Vec::with_capacity(n);
     let mut kind = None;
+    let key = V::from(key);
     for row in list.try_iter()? {
         if row.kind() != Kind::Map {
             return Err(invalid());
         }
-        let k = row.get_attr(key)?;
+        let k = lookup(&row, &key)?;
         defined(&k)?;
         if !matches!(k.kind(), Kind::Bool | Kind::Number | Kind::String)
             || kind.is_some_and(|seen| seen != k.kind())

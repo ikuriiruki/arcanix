@@ -390,3 +390,7 @@ error-ui-fluent-args = Message arguments do not match the English plugin strings
 error-ui-fluent = Invalid or unsafe plugin translation
 error-ui-fluent-duplicate = Duplicate translation identifier
 error-ui-data-path = This data path is not declared in the schema
+
+check-cli-usage = Usage: arcanix-check <dir> [--json] [--lang en|ru] | arcanix-check --emit-schema <out-dir>
+check-cli-suggestion = did you mean { $name }?
+check-cli-output-failed = Could not write the checker output
