@@ -409,6 +409,59 @@ fn test_renderer(t: &ArcanixTheme) -> iced::Renderer {
 }
 
 #[test]
+fn limit_caption_separator_spacing() {
+    use iced::{
+        Rectangle, Size,
+        advanced::{
+            Layout, layout,
+            widget::{Id, Operation, Tree},
+        },
+    };
+    struct Text(String);
+    impl Operation for Text {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            visit(self);
+        }
+        fn text(&mut self, _: Option<&Id>, _: Rectangle, text: &str) {
+            self.0.push_str(text);
+        }
+    }
+
+    for (lang, captions) in [
+        (
+            "en",
+            ["5h · resets in 25 minutes", "Week · resets in 5 hours"],
+        ),
+        (
+            "ru",
+            [
+                "5\u{a0}ч · сброс через 25 мин",
+                "Неделя · сброс через 5 часов",
+            ],
+        ),
+    ] {
+        let mut g = Gallery::default();
+        g.switch_language(lang);
+        let renderer = test_renderer(&g.theme);
+        let mut el = g.examples(&g.theme);
+        let mut tree = Tree::new(&el);
+        let widget = el.as_widget_mut();
+        let node = widget.layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(1280., 800.)),
+        );
+        let mut text = Text(String::new());
+        widget.operate(&mut tree, Layout::new(&node), &renderer, &mut text);
+        // Ignore Fluent's bidi isolation marks, not the visible spaces.
+        let visible = text.0.replace(['\u{2068}', '\u{2069}'], "");
+        for expected in captions {
+            assert!(visible.contains(expected), "{lang}: {visible:?}");
+        }
+    }
+}
+
+#[test]
 fn card_image_corners() {
     use iced::{
         Rectangle, Size,

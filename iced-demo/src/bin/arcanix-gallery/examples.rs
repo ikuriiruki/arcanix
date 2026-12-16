@@ -96,7 +96,7 @@ impl Gallery {
             iced::widget::column![
                 row![
                     t.text("strong", head),
-                    sub("·"),
+                    sub(" · "),
                     sub(&self.i18n.t(
                         "examples-reset",
                         &[(
