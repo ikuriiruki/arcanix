@@ -20,8 +20,6 @@ It is written in Rust with [iced](https://iced.rs) 0.14.
   theme, colour, font, image and icon assets, and contrast checks.
 - **Localisation**: Fluent-based strings, built-in Russian and English,
   language packs loaded from folders, and locale-aware numbers and durations.
-- **Design documents** (`docs/superpowers`): specifications and plans for the
-  design system, themes, localisation and declarative plugin UI.
 
 Next up: declarative plugin UI (XML markup, `arcanix-check`, a standalone
 preview), then the shell itself with tray, plugin host and multi-window
@@ -49,7 +47,6 @@ is a target but has not been checked yet.
 ## Layout
 
 ```
-docs/superpowers/   specifications, implementation plans, reports
 iced-demo/          the Rust crate (gallery, theme system, localisation)
   vendor/           patched iced_wgpu, iced_tiny_skia and cryoglyph
   assets/           fonts (Medeo Sans, OFL) and icons (Lucide, ISC)

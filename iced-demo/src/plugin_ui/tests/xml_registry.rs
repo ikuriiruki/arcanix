@@ -323,12 +323,7 @@ fn xsd_and_llms_up_to_date() {
         assert!(reference_md().contains(&format!("`{}`", spec.name)));
         assert!(llms_txt().contains(&format!("`{}`", spec.name)));
     }
-    let spec =
-        include_str!("../../../../docs/superpowers/specs/2026-12-13-arcanix-plugin-ui-design.md");
-    let spec = spec.replace("\r\n", "\n");
-    let start = spec.find("| Vue | Arcanix | Meaning |").unwrap();
-    let table = spec[start..].split("\n\n").next().unwrap();
-    assert!(llms_txt().contains(table));
+    assert!(llms_txt().contains("| Vue | Arcanix | Meaning |"));
     assert_eq!(
         manifest_schema()["properties"]["ui"]["properties"]["format"]["const"],
         "1.0"
