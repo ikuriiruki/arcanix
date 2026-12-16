@@ -1,0 +1,297 @@
+//! Package-owned, loop-free expressions. Only the immutable VM environment is
+//! shared between packages; counters, scopes and program storage are not.
+mod ast;
+mod vm;
+
+use super::{FieldDecl, FieldKind, Settings, limits};
+use crate::theme::DiagKind::{self, *};
+use minijinja::{
+    Environment, ErrorKind, Expression, UndefinedBehavior, Value as VmValue,
+    machinery::{CodeGenerator, parse_expr},
+};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    ops::Range,
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+static ENV: LazyLock<Environment<'static>> = LazyLock::new(|| {
+    let mut env = Environment::empty();
+    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    env.set_fuel(Some(limits::RENDER_BUDGET));
+    vm::install(&mut env);
+    env
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ExprId(u32);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathPart {
+    Field(String),
+    Index(i64),
+    Dynamic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExprRef {
+    pub root: String,
+    pub path: Vec<PathPart>,
+    /// Relative to the decoded attribute, including the prefix of a handler.
+    pub range: Range<usize>,
+    pub presence: bool,
+}
+
+impl ExprRef {
+    pub fn first_field(&self) -> Option<&str> {
+        match self.path.first() {
+            Some(PathPart::Field(key)) => Some(key),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExprError {
+    pub kind: DiagKind,
+    pub code: &'static str,
+    pub offset: Option<usize>,
+    pub suggestion: Option<String>,
+}
+
+impl ExprError {
+    pub(super) fn new(kind: DiagKind) -> Self {
+        Self {
+            kind,
+            code: kind.id().trim_start_matches("error-"), // i18n-ignore: diagnostic id prefix
+            offset: None,
+            suggestion: None,
+        }
+    }
+
+    pub(super) fn at(mut self, offset: usize) -> Self {
+        self.offset = Some(offset);
+        self
+    }
+}
+
+impl From<minijinja::Error> for ExprError {
+    fn from(error: minijinja::Error) -> Self {
+        // Do not leak excerpts, argument values or VM exception messages.
+        Self::new(match error.kind() {
+            ErrorKind::OutOfFuel => UiBudget,
+            ErrorKind::UndefinedError => UiExprUndefined,
+            ErrorKind::SyntaxError | ErrorKind::BadEscape => UiExprSyntax,
+            ErrorKind::UnknownFilter => UiExprFilter,
+            _ => UiExprValue,
+        })
+    }
+}
+
+/// A render-local handle is needed by VM filters (which must be Send + Sync).
+/// Only this render's evaluation context ever receives a handle to it.
+#[derive(Debug)]
+struct Meter(AtomicU64);
+
+impl Meter {
+    fn charge(&self, n: u64) -> Result<(), ExprError> {
+        self.0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(n))
+            .map(|_| ())
+            .map_err(|_| ExprError::new(UiBudget))
+    }
+}
+
+#[derive(Debug)]
+pub struct RenderBudget {
+    meter: Arc<Meter>,
+    nodes_left: usize,
+    retained_left: usize,
+    text_left: usize,
+}
+
+impl Default for RenderBudget {
+    fn default() -> Self {
+        Self::limited(limits::RENDER_BUDGET)
+    }
+}
+
+impl RenderBudget {
+    pub fn limited(units: u64) -> Self {
+        Self {
+            meter: Arc::new(Meter(AtomicU64::new(units.min(limits::RENDER_BUDGET)))),
+            nodes_left: limits::EXPANDED_NODES,
+            retained_left: limits::DATA_TOTAL,
+            text_left: limits::OUTPUT_TEXT,
+        }
+    }
+
+    pub fn remaining(&self) -> u64 {
+        self.meter.0.load(Ordering::Relaxed)
+    }
+
+    pub fn charge(&mut self, n: u64) -> Result<(), ExprError> {
+        self.meter.charge(n)
+    }
+
+    pub fn expand(&mut self, depth: usize) -> Result<(), ExprError> {
+        self.charge(1)?;
+        self.nodes_left = self
+            .nodes_left
+            .checked_sub(1)
+            .filter(|_| depth <= limits::EXPANDED_DEPTH)
+            .ok_or_else(|| ExprError::new(UiBudget))?;
+        Ok(())
+    }
+
+    pub fn retain(&mut self, bytes: usize) -> Result<(), ExprError> {
+        self.retained_left = self
+            .retained_left
+            .checked_sub(bytes)
+            .ok_or_else(|| ExprError::new(UiBudget))?;
+        self.charge(1 + bytes.div_ceil(32) as u64)
+    }
+
+    pub fn text(&mut self, bytes: usize) -> Result<(), ExprError> {
+        self.text_left = self
+            .text_left
+            .checked_sub(bytes)
+            .ok_or_else(|| ExprError::new(UiBudget))?;
+        self.charge(1 + bytes.div_ceil(32) as u64)
+    }
+
+    pub fn text_left(&self) -> usize {
+        self.text_left
+    }
+}
+
+/// Build once per checked snapshot/window. Clones share VM values (including
+/// the entire data tree); bind only the new loop variable or component props.
+#[derive(Clone)]
+pub struct EvalContext<'a> {
+    roots: BTreeMap<String, VmValue>,
+    settings: &'a Settings,
+}
+
+impl<'a> EvalContext<'a> {
+    pub fn new(
+        data: &Value,
+        local: &Value,
+        settings: &'a Settings,
+        theme: &Value,
+    ) -> Result<Self, ExprError> {
+        let mut ctx = Self {
+            roots: BTreeMap::new(),
+            settings,
+        };
+        ctx.bind(stringify!(data), data)?;
+        ctx.bind(stringify!(local), local)?;
+        ctx.bind(stringify!(theme), theme)?;
+        Ok(ctx)
+    }
+
+    /// Check once at the conversion boundary, never per expression or path.
+    pub fn bind(&mut self, name: &str, value: &Value) -> Result<(), ExprError> {
+        if name == stringify!(settings) {
+            return Err(ExprError::new(UiSecret));
+        }
+        super::check_data(value).map_err(|e| ExprError::new(e.diag.kind))?;
+        self.roots
+            .insert(name.into(), VmValue::from_serialize(value));
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct Program {
+    expression: Expression<'static, 'static>,
+    fuel: u64,
+    refs: Vec<ExprRef>,
+    constants: VmValue,
+    source: Range<usize>,
+}
+
+#[derive(Debug, Default)]
+pub struct Exprs {
+    programs: Vec<Program>,
+    // No defaults or values: just declared names and their secrecy.
+    fields: BTreeMap<String, bool>,
+}
+
+impl Exprs {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_fields(fields: &[FieldDecl]) -> Self {
+        Self {
+            fields: fields
+                .iter()
+                .map(|f| (f.key.clone(), f.kind == FieldKind::Secret))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    pub fn references(&self, id: ExprId) -> &[ExprRef] {
+        self.programs.get(id.0 as usize).map_or(&[], |p| &p.refs)
+    }
+
+    pub fn span(&self, id: ExprId) -> Option<Range<usize>> {
+        self.programs.get(id.0 as usize).map(|p| p.source.clone())
+    }
+
+    pub fn compile(&mut self, src: &str, roots: &[&str]) -> Result<ExprId, ExprError> {
+        self.compile_at(src, roots, 0)
+    }
+
+    pub(super) fn compile_at(
+        &mut self,
+        src: &str,
+        roots: &[&str],
+        start: usize,
+    ) -> Result<ExprId, ExprError> {
+        if src.len() > limits::EXPR_BYTES {
+            return Err(ExprError::new(UiLimit).at(start));
+        }
+        let tree = parse_expr(src).map_err(|_| ExprError::new(UiExprSyntax).at(start))?;
+        let mut builder = ast::Builder::new(roots, &self.fields, start);
+        let source = builder.emit(&tree, 1)?;
+        // Never run MiniJinja's constant folder on unverified operands.
+        // Our emitted expression has no loops or backward jumps; every VM
+        // instruction in 2.24 costs at most one unit, including short circuits.
+        let fuel = {
+            let checked = parse_expr(&source)?;
+            let mut generator = CodeGenerator::new("", &source);
+            generator.compile_expr(&checked);
+            u64::from(generator.next_instruction())
+        };
+        let id = ExprId(u32::try_from(self.programs.len()).map_err(|_| ExprError::new(UiLimit))?);
+        self.programs.push(Program {
+            expression: ENV.compile_expression_owned(source)?,
+            fuel,
+            refs: builder.refs,
+            constants: VmValue::from(builder.constants),
+            source: start..start + src.len(),
+        });
+        Ok(id)
+    }
+
+    pub fn eval(
+        &self,
+        id: ExprId,
+        ctx: &EvalContext<'_>,
+        budget: &mut RenderBudget,
+    ) -> Result<Value, ExprError> {
+        let p = self
+            .programs
+            .get(id.0 as usize)
+            .ok_or_else(|| ExprError::new(UiExprValue))?;
+        budget.charge(p.fuel)?;
+        vm::run(p, ctx, &budget.meter).map_err(|e| ExprError::from(e).at(p.source.start))
+    }
+}

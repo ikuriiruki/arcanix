@@ -1,5 +1,7 @@
 //! Declarative plugin UI. Reading and validating a package never starts a plugin.
+pub mod expr;
 mod fixtures;
+pub mod handler;
 mod images;
 pub mod limits;
 mod manifest;
@@ -10,7 +12,9 @@ mod settings;
 mod tests;
 pub mod xml;
 
+pub use expr::*;
 pub use fixtures::*;
+pub use handler::*;
 pub use images::*;
 pub use manifest::*;
 pub use package::*;

@@ -593,3 +593,6 @@ fn junction_directories_rejected() {
 
 #[cfg(test)]
 mod xml_registry;
+
+mod expr;
+mod handler;

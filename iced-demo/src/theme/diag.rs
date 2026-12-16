@@ -110,6 +110,17 @@ pub enum DiagKind {
     UiEnglishRequired,
     UiXml,
     UiXmlDtd,
+    UiBudget,
+    UiExprSyntax,
+    UiExprRoot,
+    UiExprFilter,
+    UiExprCall,
+    UiExprUndefined,
+    UiExprValue,
+    UiHandlerSyntax,
+    UiHandlerAssignTarget,
+    UiHandlerTwoEffects,
+    UiHandlerEffectNotLast,
 }
 impl DiagKind {
     pub fn id(self) -> &'static str {
@@ -218,6 +229,17 @@ impl DiagKind {
             Self::UiEnglishRequired => "error-ui-english-required",
             Self::UiXml => "error-ui-xml",
             Self::UiXmlDtd => "error-ui-xml-dtd",
+            Self::UiBudget => "error-ui-budget",
+            Self::UiExprSyntax => "error-ui-expr-syntax",
+            Self::UiExprRoot => "error-ui-expr-root",
+            Self::UiExprFilter => "error-ui-expr-filter",
+            Self::UiExprCall => "error-ui-expr-call",
+            Self::UiExprUndefined => "error-ui-expr-undefined",
+            Self::UiExprValue => "error-ui-expr-value",
+            Self::UiHandlerSyntax => "error-ui-handler-syntax",
+            Self::UiHandlerAssignTarget => "error-ui-handler-assign-target",
+            Self::UiHandlerTwoEffects => "error-ui-handler-two-effects",
+            Self::UiHandlerEffectNotLast => "error-ui-handler-effect-not-last",
         }
     }
 }
