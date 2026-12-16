@@ -96,6 +96,18 @@ pub enum DiagKind {
     FtlEntryDropped,
     FtlFormat,
     ThemeStrings,
+    UiManifest,
+    UiFormatUnsupported,
+    UiRefreshTooShort,
+    UiVariants,
+    UiField,
+    UiSecret,
+    UiFixture,
+    UiSettings,
+    UiClock,
+    UiLimit,
+    UiAsset,
+    UiEnglishRequired,
 }
 impl DiagKind {
     pub fn id(self) -> &'static str {
@@ -190,6 +202,18 @@ impl DiagKind {
             Self::FtlEntryDropped => "error-ftl-entry-dropped",
             Self::FtlFormat => "error-ftl-format",
             Self::ThemeStrings => "error-theme-strings",
+            Self::UiManifest => "error-ui-manifest",
+            Self::UiFormatUnsupported => "error-ui-format-unsupported",
+            Self::UiRefreshTooShort => "error-ui-refresh-too-short",
+            Self::UiVariants => "error-ui-variants",
+            Self::UiField => "error-ui-field",
+            Self::UiSecret => "error-ui-secret",
+            Self::UiFixture => "error-ui-fixture",
+            Self::UiSettings => "error-ui-settings",
+            Self::UiClock => "error-ui-clock",
+            Self::UiLimit => "error-ui-limit",
+            Self::UiAsset => "error-ui-asset",
+            Self::UiEnglishRequired => "error-ui-english-required",
         }
     }
 }

@@ -1,5 +1,6 @@
 pub mod glass;
 pub mod i18n;
+pub mod plugin_ui;
 pub mod settings_store;
 pub mod theme;
 #[test]

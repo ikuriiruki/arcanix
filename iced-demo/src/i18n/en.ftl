@@ -331,3 +331,16 @@ error-ftl-format = Cannot format { $id } in { $file }
 error-theme-strings = Cannot load translations from { $path }
 editor-previous = Previous theme
 editor-next = Next theme
+
+error-ui-manifest = Invalid plugin UI manifest
+error-ui-format-unsupported = Unsupported plugin UI format
+error-ui-refresh-too-short = Refresh interval must be at least 30 seconds
+error-ui-variants = Theme variants are not available in this preview
+error-ui-field = Invalid field declaration or default value
+error-ui-secret = Secret values are not allowed in plugin UI
+error-ui-fixture = Invalid preview fixture
+error-ui-settings = Invalid plugin field value
+error-ui-clock = Expected a complete UTC date and time
+error-ui-limit = Plugin UI resource limit exceeded
+error-ui-asset = Missing, ambiguous or invalid plugin image
+error-ui-english-required = English plugin strings are required
